@@ -1,0 +1,12 @@
+# Extensions (symfony, phpunit, strict rules) are loaded by phpstan/extension-installer.
+parameters:
+    level: max
+    paths:
+        - src
+        - tests
+        - config
+        - public
+    tmpDir: var/cache/phpstan
+    symfony:
+        # Written by "bin/console cache:warmup" in the dev environment.
+        containerXmlPath: var/cache/dev/App_KernelDevDebugContainer.xml

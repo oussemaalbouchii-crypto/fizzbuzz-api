@@ -1,0 +1,41 @@
+# Single source of truth for the quality checks: git hooks, "make qa" and CI.
+grumphp:
+    git_hook_variables:
+        # The host has no PHP: the hooks run GrumPHP in the app container, as the host user.
+        # GIT_INDEX_FILE is forwarded so that "git commit -a" checks what is really committed.
+        # Run "make hooks" after changing this.
+        EXEC_GRUMPHP_COMMAND: 'env UID="$(id -u)" GID="$(id -g)" docker compose run --rm --no-deps -T ${GIT_INDEX_FILE:+--env GIT_INDEX_FILE="${GIT_INDEX_FILE#"$PWD/"}"} app'
+    # A cold PHPStan run at level max can exceed the default 60 seconds on a slow machine.
+    process_timeout: 300
+    tasks:
+        composer: ~
+        phpcsfixer:
+            config: .php-cs-fixer.dist.php
+        phpstan:
+            configuration: phpstan.dist.neon
+            # Always analyse the paths of the config file: a change can break an unchanged file.
+            use_grumphp_paths: false
+        yamllint:
+            # Compose files use custom tags such as "!reset".
+            parse_custom_tags: true
+        # Forbidden calls, checked on the syntax tree: works in the hook and in "grumphp run".
+        phpparser:
+            visitors:
+                forbidden_function_calls:
+                    blacklist: [var_dump, dump, dd, print_r, var_export]
+                # "exit" and "die" are statements, not functions.
+                no_exit_statements: ~
+        git_commit_message:
+            # Conventional Commits: "type(scope)?!?: subject", "!" marking a breaking change.
+            # The subject line that "git revert" writes is accepted as it is, whatever its length.
+            enforce_capitalized_subject: false
+            case_insensitive: false
+            # The 72 character limit is part of the matcher, so that it does not apply to reverts.
+            max_subject_width: 0
+            # Body lines and trailers such as "Co-Authored-By" are free form.
+            max_body_width: 0
+            # Counts characters rather than bytes.
+            additional_modifiers: 'u'
+            matchers:
+                # A matcher, because "type_scope_conventions" cannot express "!". "\A" anchors it on the subject.
+                'Git revert, or Conventional Commits subject of 72 characters at most': '/\A(Revert ".+"$|((fixup|squash|amend)! )?(?=[^\r\n]{1,72}$)(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\r\n]+\))?!?: \S)/'

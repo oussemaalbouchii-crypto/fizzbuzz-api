@@ -1,0 +1,55 @@
+# Every job runs make targets only: the same command reproduces it on a contributor's machine.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Weekly, because pinned versions also pin their vulnerabilities.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only pull request runs share a group, so that a new push supersedes the previous one. The other
+# runs each get their own group: in a shared one, GitHub would still cancel a pending run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make ci-setup
+      - run: make qa
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make ci-setup
+      - run: make test
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make lint-docker
+      # Run even if a previous step failed, so that one failure does not hide the other results.
+      - run: make prod-smoke
+        if: ${{ !cancelled() }}
+      - run: make audit
+        if: ${{ !cancelled() }}

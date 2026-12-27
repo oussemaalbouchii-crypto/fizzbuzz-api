@@ -1,0 +1,44 @@
+# Production settings: docker compose -f compose.yaml -f compose.prod.yaml up -d --wait
+# compose.override.yaml is not loaded when the files are listed explicitly.
+# Separate project, so that production never reuses the containers or the database volume of
+# development. "-p" still overrides it.
+name: fizzbuzz-api-prod
+
+services:
+  app:
+    build:
+      target: prod
+    image: fizzbuzz-api:local
+    read_only: true
+    tmpfs:
+      - /tmp
+      # Caddy data and config directories, writable by the image user.
+      - /config:uid=10001,gid=10001,mode=0700
+      - /data:uid=10001,gid=10001,mode=0700
+      # Runtime data of the application (cache.app pool).
+      - /app/var/share:uid=10001,gid=10001,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 200
+    restart: unless-stopped
+    environment:
+      APP_ENV: prod
+      APP_DEBUG: "0"
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is required}
+      XDG_CONFIG_HOME: /config
+      XDG_DATA_HOME: /data
+
+  db:
+    # The official image supports running as its "postgres" user: its volume directory belongs to it.
+    user: postgres
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    restart: unless-stopped
+    environment:
+      # Inserted as is into DATABASE_URL (compose.yaml): use a URL-safe value, or a percent-encoded
+      # one, since characters such as "@", "/", "#" or "?" break the URL.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}

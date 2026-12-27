@@ -1,0 +1,13 @@
+# Allow-list: everything is left out of the build context, dot entries included, except what the
+# image needs. A new top-level directory of the application must be added here.
+*
+!.env
+!bin
+!composer.json
+!composer.lock
+!config
+!docker
+!migrations
+!public
+!src
+!symfony.lock

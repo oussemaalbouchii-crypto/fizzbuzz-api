@@ -1,0 +1,15 @@
+# Development settings, loaded automatically by Docker Compose.
+services:
+  app:
+    build:
+      target: dev
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./:/app
+    environment:
+      APP_ENV: dev
+      # Removed so that Symfony reads it from its own .env files.
+      APP_SECRET: !reset null
+      # Writable Caddy directories for a non-root user.
+      XDG_CONFIG_HOME: /tmp/caddy-config
+      XDG_DATA_HOME: /tmp/caddy-data

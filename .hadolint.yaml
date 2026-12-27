@@ -1,0 +1,4 @@
+# https://github.com/hadolint/hadolint#configure
+# Every finding fails the build, down to the style level.
+# A rule is ignored next to the instruction concerned, with its reason.
+failure-threshold: style
