@@ -6,6 +6,10 @@ services:
     environment:
       APP_ENV: prod
       APP_SECRET: ${APP_SECRET:-}
+      # No value, so that the default stays in .env: Compose reads that file too, and a variable of the
+      # host shell wins over it. ".env.local" cannot override these two inside the containers.
+      FIZZBUZZ_MAX_LIMIT:
+      FIZZBUZZ_MAX_STRING_LENGTH:
       DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-!ChangeMe!}@db:5432/${POSTGRES_DB:-app}?serverVersion=18&charset=utf8
     ports:
       - "${HTTP_PORT:-8080}:8080"

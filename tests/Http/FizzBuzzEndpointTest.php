@@ -34,6 +34,23 @@ final class FizzBuzzEndpointTest extends WebTestCase
         );
     }
 
+    public function testWritesNonAsciiCharactersAsTheyAre(): void
+    {
+        $client = self::createClient();
+        $client->request('GET', '/fizzbuzz', ['int1' => '2', 'int2' => '3', 'limit' => '3', 'str1' => 'fïzz', 'str2' => '🐝']);
+
+        self::assertSame('["1","fïzz","🐝"]', $client->getResponse()->getContent());
+    }
+
+    // The default protections of JsonResponse against embedding in HTML still apply.
+    public function testKeepsHtmlCharactersEscaped(): void
+    {
+        $client = self::createClient();
+        $client->request('GET', '/fizzbuzz', ['int1' => '1', 'int2' => '2', 'limit' => '1', 'str1' => '<\'&">', 'str2' => 'b']);
+
+        self::assertSame('["\\u003C\\u0027\\u0026\\u0022\\u003E"]', $client->getResponse()->getContent());
+    }
+
     public function testKeepsTheParsedRequestForLaterListeners(): void
     {
         $client = self::createClient();

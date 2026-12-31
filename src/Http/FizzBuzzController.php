@@ -24,6 +24,11 @@ final readonly class FizzBuzzController
         // Lets listeners know which sequence was served, without parsing the query again.
         $request->attributes->set('fizzbuzz_request', $fizzBuzzRequest);
 
-        return new JsonResponse($this->generator->generate($fizzBuzzRequest));
+        // Encoded here: changing the options of a JsonResponse would decode and encode the body again.
+        // Unicode as it is: escaped, one emoji takes 12 bytes instead of 4.
+        return JsonResponse::fromJsonString(json_encode(
+            $this->generator->generate($fizzBuzzRequest),
+            JsonResponse::DEFAULT_ENCODING_OPTIONS | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR,
+        ));
     }
 }
