@@ -10,6 +10,7 @@ use App\Http\FizzBuzzController;
 use App\Http\NoStoreListener;
 use App\Http\ProblemResponder;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 #[CoversClass(FizzBuzzController::class)]
@@ -68,6 +69,34 @@ final class FizzBuzzEndpointTest extends WebTestCase
         $client->request('GET', '/fizzbuzz?int1=3&int2=5&limit=10000&str1=fizz&str2=buzz');
 
         self::assertResponseStatusCodeSame(200);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function limitVariables(): iterable
+    {
+        yield 'largest limit' => ['FIZZBUZZ_MAX_LIMIT'];
+        yield 'largest string length' => ['FIZZBUZZ_MAX_STRING_LENGTH'];
+        yield 'connection timeout' => ['DATABASE_CONNECT_TIMEOUT'];
+        yield 'rate limit' => ['RATE_LIMIT_PER_MINUTE'];
+    }
+
+    // Compose forwards a variable set to nothing as an empty string.
+    #[DataProvider('limitVariables')]
+    public function testAnEmptyVariableMeansItsDefault(string $variable): void
+    {
+        $configured = $_ENV[$variable];
+        $_ENV[$variable] = '';
+
+        try {
+            $client = self::createClient();
+            $client->request('GET', self::NOMINAL);
+
+            self::assertResponseStatusCodeSame(200);
+        } finally {
+            $_ENV[$variable] = $configured;
+        }
     }
 
     public function testRejectsInvalidParametersWithAProblem(): void

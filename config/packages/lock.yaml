@@ -1,0 +1,3 @@
+framework:
+    # Used by the rate limiter. Lock files under var/share, the only writable directory of production.
+    lock: 'flock://%kernel.share_dir%/locks'

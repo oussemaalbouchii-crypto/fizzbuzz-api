@@ -1,0 +1,9 @@
+framework:
+    rate_limiter:
+        # Applied by App\Http\RateLimitListener, per client address.
+        api:
+            policy: sliding_window
+            limit: '%env(int:default:app.default_rate_limit_per_minute:RATE_LIMIT_PER_MINUTE)%'
+            interval: '1 minute'
+            cache_pool: cache.rate_limits
+            lock_factory: lock.factory

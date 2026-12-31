@@ -1,7 +1,10 @@
 # https://frankenphp.dev/docs/config/
 {
 	# Classic mode: no worker is declared, every request boots the application.
-	frankenphp
+	frankenphp {
+		# PHP threads, hence requests served at the same time.
+		num_threads {$FRANKENPHP_NUM_THREADS:8}
+	}
 
 	# Plain HTTP behind a reverse proxy: HTTP/2 and HTTP/3 need TLS, which the proxy terminates.
 	# https://caddyserver.com/docs/caddyfile/options#protocols

@@ -13,6 +13,10 @@ PROD_IMAGE := fizzbuzz-api:local
 SMOKE := APP_SECRET=smoke-only-secret POSTGRES_PASSWORD=smoke-only-password HTTP_PORT=0 \
 	$(COMPOSE) -p fizzbuzz-smoke -f compose.yaml -f compose.prod.yaml
 
+# Migrations are an explicit step of a deployment, never run when the web server starts: several
+# instances starting together would race to apply them.
+MIGRATE := run --rm -T app php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
+
 HADOLINT_IMAGE := hadolint/hadolint:v2.17.0-alpine@sha256:4bddb3dfc0f5183dfd32ddd0d63b4371a472b1845dd967aef63bc2cd7a89a480
 TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 TRIVY := docker run --rm -v trivy-cache:/root/.cache/trivy
@@ -20,7 +24,7 @@ TRIVY_GATE := --severity HIGH,CRITICAL --exit-code 1
 # Saves an item in the cache.app pool: no console command writes to a pool.
 CACHE_WRITE := require "vendor/autoload.php"; (new Symfony\Component\Dotenv\Dotenv())->bootEnv(".env"); $$kernel = new App\Kernel("prod", false); $$kernel->boot(); $$pool = $$kernel->getContainer()->get("cache.app"); exit($$pool->save($$pool->getItem("smoke")->set(1)) ? 0 : 1);
 
-.PHONY: help ci-setup install up down reset logs sh composer migrate test qa fix hooks prod-build prod-smoke lint-docker audit
+.PHONY: help ci-setup install up down reset logs sh composer migrate test qa fix hooks prod-build prod-migrate prod-smoke lint-docker audit
 
 help: ## List the available targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -77,6 +81,10 @@ hooks: ## Install the git hooks, which run GrumPHP in the app container
 prod-build: ## Build the production image
 	docker build --target prod -t $(PROD_IMAGE) .
 
+# Needs APP_SECRET and POSTGRES_PASSWORD, like the production stack itself.
+prod-migrate: prod-build ## Apply the database migrations to the production stack
+	$(COMPOSE) -f compose.yaml -f compose.prod.yaml $(MIGRATE)
+
 prod-smoke: prod-build ## Start the production stack, check its hardening, then delete it
 	@failed=0; \
 	trap 'status=$$?; $(SMOKE) down -v --remove-orphans || status=1; exit $$status' EXIT; \
@@ -89,8 +97,16 @@ prod-smoke: prod-build ## Start the production stack, check its hardening, then 
 	check $$? "app queries the database"; \
 	$(SMOKE) exec -T app touch /app/x 2>&1 | grep -q "Read-only file system"; \
 	check $$? "root filesystem is read-only"; \
-	status=$$($(SMOKE) exec -T app curl -sS -I http://localhost:8080/ | head -n 1 | tr -d '\r'); \
-	echo "$$status" | grep -qE '^HTTP/[0-9.]+ [1-4][0-9]{2}'; check $$? "HTTP server answers: $$status"; \
+	get() { $(SMOKE) exec -T app curl -sS -w ' %{http_code}' "http://localhost:8080$$1"; }; \
+	$(SMOKE) $(MIGRATE); check $$? "migrations are applied"; \
+	health=$$(get /health); \
+	[ "$$health" = '{"status":"ok","database":"up"} 200' ]; check $$? "health: $$health"; \
+	body=$$(get '/fizzbuzz?int1=3&int2=5&limit=15&str1=fizz&str2=buzz'); \
+	[ "$$body" = '["1","2","fizz","4","buzz","fizz","7","8","fizz","buzz","11","fizz","13","14","fizzbuzz"] 200' ]; \
+	check $$? "fizzbuzz: $$body"; \
+	expected='{"request":{"int1":3,"int2":5,"limit":15,"str1":"fizz","str2":"buzz"},"hits":1} 200'; \
+	for attempt in 1 2 3 4 5; do stats=$$(get /stats); [ "$$stats" = "$$expected" ] && break; sleep 1; done; \
+	[ "$$stats" = "$$expected" ]; check $$? "stats: $$stats"; \
 	$(SMOKE) exec -T app php -r '$(CACHE_WRITE)'; \
 	check $$? "cache.app pool is writable"; \
 	docker run --rm $(PROD_IMAGE) sh -c '[ "$$(id -u)" = 10001 ] && for d in . src vendor var/cache/prod; do [ -d "$$d" ] && ! touch "$$d/x" 2>/dev/null || exit 1; done'; \

@@ -3,3 +3,8 @@ framework:
         # Stated although it is the default: this pool is why var/share is the writable directory
         # of the production image.
         app: cache.adapter.filesystem
+        pools:
+            # State of the rate limiter, kept apart so that it can be cleared on its own. Under
+            # var/share as well: it is local to the instance.
+            cache.rate_limits:
+                adapter: cache.adapter.filesystem

@@ -11,7 +11,16 @@ services:
       FIZZBUZZ_MAX_LIMIT:
       FIZZBUZZ_MAX_STRING_LENGTH:
       DATABASE_CONNECT_TIMEOUT:
+      RATE_LIMIT_PER_MINUTE:
+      TRUSTED_PROXIES:
+      # Read by the web server, not by PHP: its default is repeated in the Caddyfile.
+      FRANKENPHP_NUM_THREADS:
       DATABASE_URL: postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-!ChangeMe!}@db:5432/${POSTGRES_DB:-app}?serverVersion=18&charset=utf8
+    # Bounds name resolution, which DATABASE_CONNECT_TIMEOUT does not cover: looking up the name of a
+    # stopped container can otherwise take seconds, enough for the healthcheck to time out.
+    dns_opt:
+      - timeout:1
+      - attempts:2
     ports:
       - "${HTTP_PORT:-8080}:8080"
     depends_on:

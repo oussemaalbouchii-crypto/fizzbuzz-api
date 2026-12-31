@@ -50,6 +50,7 @@ final readonly class ExceptionListener
         return match (true) {
             404 === $status => 'The requested resource does not exist.',
             405 === $status => 'This method is not allowed for this resource.',
+            429 === $status => 'Too many requests, retry later.',
             $status >= 500 => 'An unexpected error occurred.',
             default => 'The request could not be processed.',
         };

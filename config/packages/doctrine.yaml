@@ -4,7 +4,7 @@ doctrine:
         options:
             # pdo_pgsql passes it to libpq as "connect_timeout", which the URL cannot set through DBAL.
             # Without it, a database that does not answer holds the thread for 30 seconds.
-            !php/const PDO::ATTR_TIMEOUT: '%env(int:DATABASE_CONNECT_TIMEOUT)%'
+            !php/const PDO::ATTR_TIMEOUT: '%env(int:default:app.default_database_connect_timeout:DATABASE_CONNECT_TIMEOUT)%'
 
 when@test:
     doctrine:
