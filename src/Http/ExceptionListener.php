@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use Doctrine\DBAL\Exception\ConnectionException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
@@ -28,9 +29,12 @@ final readonly class ExceptionListener
     public function __invoke(ExceptionEvent $event): void
     {
         $exception = $event->getThrowable();
-        [$status, $headers] = $exception instanceof HttpExceptionInterface
-            ? [$exception->getStatusCode(), $exception->getHeaders()]
-            : [500, []];
+        [$status, $headers] = match (true) {
+            $exception instanceof HttpExceptionInterface => [$exception->getStatusCode(), $exception->getHeaders()],
+            // The database cannot be reached: the failure is temporary, unlike other database errors.
+            $exception instanceof ConnectionException => [503, []],
+            default => [500, []],
+        };
 
         if ($status >= 500) {
             $this->logger->error('Request failed with an exception.', ['exception' => $exception]);
