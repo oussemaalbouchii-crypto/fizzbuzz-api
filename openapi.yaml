@@ -14,8 +14,8 @@ info:
     (`application/problem+json`). An unknown path, including a known one with a trailing slash, answers
     `404`. `HEAD` is accepted wherever `GET` is, and is not counted in the statistics.
 
-    A request that is not valid HTTP, such as a malformed `Host` header, is rejected by the web server
-    itself, in plain text, before it reaches the application.
+    A `Host` header that is not a valid host name is answered `400`, on every path: in plain text when
+    the web server rejects it, otherwise as a problem document without `errors`.
 
     There is no authentication.
 
@@ -93,14 +93,19 @@ paths:
                 items: {type: string}
               example: ["1", "2", "fizz", "4", "buzz", "fizz", "7", "8", "fizz", "buzz", "11", "fizz", "13", "14", "fizzbuzz"]
         '400':
-          description: One or more parameters are invalid. Every invalid one is listed.
+          description: >-
+            One or more parameters are invalid, and every invalid one is listed. Or the `Host` header is
+            not a valid host name: the problem then has no `errors`, and no `RateLimit-*` header is sent.
           headers:
             X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
             RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
             RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
           content:
             application/problem+json:
-              schema: {$ref: '#/components/schemas/ValidationProblem'}
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ValidationProblem'
+                  - $ref: '#/components/schemas/Problem'
               examples:
                 invalid:
                   summary: int1=03&limit=10001&str1=fizz&str2[]=x
@@ -114,6 +119,13 @@ paths:
                       - {field: int2, message: is required}
                       - {field: limit, message: must be at most 10000}
                       - {field: str2, message: must be a string}
+                invalidHost:
+                  summary: 'Host: a$b'
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The request could not be processed.
         '404': {$ref: '#/components/responses/NotFound'}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
@@ -147,6 +159,7 @@ paths:
                     hits: 1
                 empty:
                   value: {request: null, hits: 0}
+        '400': {$ref: '#/components/responses/InvalidHost'}
         '404': {$ref: '#/components/responses/NotFound'}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
@@ -189,6 +202,7 @@ paths:
                   value: {status: ok, database: up}
                 down:
                   value: {status: degraded, database: down}
+        '400': {$ref: '#/components/responses/InvalidHost'}
         '404': {$ref: '#/components/responses/NotFound'}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
 
@@ -226,6 +240,18 @@ components:
       example: GET
 
   responses:
+    InvalidHost:
+      description: The `Host` header is not a valid host name.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: The request could not be processed.
     NotFound:
       description: Unknown path, such as this one with a trailing slash.
       headers:

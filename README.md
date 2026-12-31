@@ -36,8 +36,8 @@ curl 'http://localhost:8080/stats'
 | Endpoint | Returns | Errors |
 | --- | --- | --- |
 | `GET /fizzbuzz` | The numbers from 1 to `limit`, multiples of `int1` replaced by `str1`, of `int2` by `str2`, of both by `str1str2` | `400`, `429`, `500` |
-| `GET /stats` | The most served set of parameters and its hit count; `{"request":null,"hits":0}` before the first one | `429`, `500`, `503` |
-| `GET /health` | `{"status":"ok","database":"up"}`, or `degraded` and `down` | |
+| `GET /stats` | The most served set of parameters and its hit count; `{"request":null,"hits":0}` before the first one | `400`, `429`, `500`, `503` |
+| `GET /health` | `{"status":"ok","database":"up"}`, or `degraded` and `down` | `400` |
 
 All five parameters of `/fizzbuzz` are required:
 
@@ -45,7 +45,13 @@ All five parameters of `/fizzbuzz` are required:
 - `limit`: the same, at most 10000;
 - `str1`, `str2`: 1 to 32 characters of valid UTF-8, no control characters.
 
-Errors are `application/problem+json` (RFC 9457); unknown paths answer `404`, other methods `405`. A `400` lists every invalid parameter:
+Integers above the 64-bit maximum are refused. Unknown parameters are ignored.
+
+Errors are `application/problem+json` (RFC 9457); unknown paths answer `404`, other methods `405`. A `Host` header that is not a valid host name is answered `400` on every path, in plain text when the web server rejects it. A `400` on the parameters lists every invalid one:
+
+```bash
+curl -g 'http://localhost:8080/fizzbuzz?int1=03&limit=10001&str1=fizz&str2[]=x'
+```
 
 ```json
 {"type":"about:blank","title":"Bad Request","status":400,"detail":"The query parameters are invalid.","errors":[{"field":"int1","message":"must be a positive integer, in digits only and without leading zero"},{"field":"int2","message":"is required"},{"field":"limit","message":"must be at most 10000"},{"field":"str2","message":"must be a string"}]}
@@ -57,7 +63,7 @@ Full contract: [openapi.yaml](openapi.yaml).
 
 ## Configuration
 
-Set these as environment variables of the host shell when you use Compose, for example `RATE_LIMIT_PER_MINUTE=600 make up`. Defaults are in `.env`. Inside the containers, `.env.local` does not override the variables that Compose forwards.
+Set these as environment variables of the host shell when you use Compose, for example `RATE_LIMIT_PER_MINUTE=600 make up`. Defaults are in `.env`, or in `compose.yaml` for `HTTP_PORT` and `POSTGRES_*`. Inside the containers, `.env.local` does not override the variables that Compose forwards.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -90,7 +96,7 @@ curl 'http://localhost:8080/health'
 docker compose -f compose.yaml -f compose.prod.yaml down
 ```
 
-Keep both secrets: PostgreSQL applies the password only when the volume is first created.
+Generate both secrets once and store them; `openssl` is only an example, any random URL-safe value works. On later deployments export the stored values, since PostgreSQL applies the password only when the volume is first created.
 
 `make prod-migrate` builds the image and applies the migrations. Run it on each deployment, before starting the new version: nothing migrates at start-up.
 
@@ -117,7 +123,7 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 | `make prod-migrate` | Build it and migrate the production database |
 | `make prod-smoke` | Start a throwaway production stack, check it, delete it |
 | `make lint-docker` | Lint the Dockerfile with hadolint |
-| `make audit` | `composer audit`, then Trivy on the image and the Dockerfile; fails on HIGH and CRITICAL findings (image: only those with a fix) |
+| `make audit` | `composer audit` (fails on any advisory), then Trivy on the production image (HIGH and CRITICAL with a fix) and on the Dockerfile (HIGH and CRITICAL) |
 
 **Quality gate.** [grumphp.yml](grumphp.yml) defines it once, for the pre-commit hook, `make qa` and CI: Composer validation, PHP CS Fixer, PHPStan at level `max` with strict rules, YAML lint, forbidden calls (`dump`, `die` and the like) and, on commit, Conventional Commits.
 
@@ -141,12 +147,12 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 | PHP 8.5 | Newest version the pinned PHP CS Fixer supports |
 | FrankenPHP 1.14.3 | Web server and PHP in one process |
 | PostgreSQL 18 | Supported until November 2030 |
-| Doctrine DBAL 4, no ORM | The data access is two SQL statements |
+| Doctrine DBAL 4, no ORM | The statistics need two SQL statements |
 | APCu, Symfony RateLimiter | Rate limit state without another service |
 
 ## Design decisions
 
-**Strict validation, capped `limit`.** A value is accepted as written or rejected: `03`, `3.0` or `1e3` never become `3`. The cap bounds what one request can cost: at 10000, the worst case (two 32-emoji strings) measured about 25 ms in the kernel, 8 MiB of PHP memory and a 2.5 MiB body. The cost is that clients must send clean values and cannot ask for longer sequences.
+**Strict validation, capped `limit`.** A value is accepted as written or rejected: `03` or `3.0` never become `3`, nor `1e3` `1000`. The cap bounds what one request can cost: at 10000, the worst case (two 32-emoji strings) measured about 25 ms of processing in Symfony, 8 MiB of PHP memory and a 2.5 MiB body. The cost is that clients must send clean values and cannot ask for longer sequences.
 
 **One atomic upsert, no ORM.** A hit is one `INSERT … ON CONFLICT DO UPDATE`, so concurrent requests cannot lose counts and no transaction or lock is needed. A test records one new request from 8 processes at once, and fails against a read-then-write version. The SQL is written for PostgreSQL.
 
@@ -170,12 +176,12 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 
 - **The statistics table grows without bound.** Each distinct set of parameters adds a row. Next: a retention rule, or a periodic purge of rare entries.
 - **One hot row.** All hits of a popular request update the same row, which serializes writes at very high rates. Next: batch or shard the counters.
-- **A database outage slows everything.** Responses stay correct, but each successful request then holds its thread while the write fails. Measured with 64 requests, 32 at a time, on one instance: 1 s with the database up, 7 s with it stopped, 14 s when it stops answering (slowest request 8 s, `/health` 4 s against a 5 s probe timeout). More load could get the instance marked unhealthy. Next: stop trying for a few seconds after a failure, or queue the hits.
+- **A database outage slows everything.** `/fizzbuzz` responses stay correct, but each successful request then holds its thread while the write fails. Measured with 64 requests, 32 at a time, on one instance: 1 s with the database up, 7 s with it stopped, 14 s when it stops answering (slowest request 8 s, `/health` 4 s against a 5 s probe timeout). More load could get the instance marked unhealthy. Next: stop trying for a few seconds after a failure, or queue the hits.
 - **Hits can be lost.** If the database is unreachable, or the process dies between response and write, the hit is not counted.
 - **No statement timeout.** The connection is bounded, a query on an open connection is not.
 - **The rate limit is local.** A global limit belongs to the gateway. The shared memory (32 MiB) holds about 80,000 clients (measured); when full and nothing has expired, all counts restart from zero.
 - **`/health` is not rate limited**, and it queries the database.
 - **No authentication.** It was not requested.
 - **Image size.** 311 MB uncompressed on linux/amd64: FrankenPHP base 231 MB, a second copy of its binary (made by removing its file capability) 62 MB, extensions and Alpine upgrades 4 MB, application 14 MB.
-- **Memory headroom.** With the default caps, the production container peaked at 150 MiB of its 256 MiB (800 largest requests, 32 at a time). The configured maxima of PHP threads, opcache and APCu add up to more than the limit (details in `.env`). Raising `FIZZBUZZ_MAX_LIMIT` to 100000 takes a request to 50 MiB and a 25 MiB body.
+- **Memory headroom.** In a load test of the production image with default settings and the rate limit raised (1000 concurrent connections requesting `limit=10000` for 20 seconds), the application container peaked at 228 MiB of its 256 MiB, with no restart and no out-of-memory kill. In the worst case the requests (64 MiB), opcache (128 MiB), APCu (32 MiB) and the server process (about 45 MiB) add up to about 270 MiB, more than the limit (details in `.env`). Raising `FIZZBUZZ_MAX_LIMIT` to 100000 takes a request to 50 MiB and a 25 MiB body.
 - **Longer sequences.** The response is built in memory. If the cap had to reach millions, stream it.
