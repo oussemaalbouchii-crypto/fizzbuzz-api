@@ -96,6 +96,32 @@ final class DatabaseCircuitBreakerTest extends TestCase
         self::assertSame(0, $breaker->remainingSeconds());
     }
 
+    // The wall clock can be set back: what is left must not grow beyond the delay.
+    public function testNeverAnnouncesMoreThanTheDelay(): void
+    {
+        $breaker = $this->breaker(new ArrayAdapter());
+        $breaker->open(self::failure());
+
+        $this->now -= 3600;
+
+        self::assertSame(5, $breaker->remainingSeconds());
+    }
+
+    public function testSaysSoWhenTheCircuitCannotBeOpened(): void
+    {
+        $pool = self::createStub(CacheItemPoolInterface::class);
+        $pool->method('getItem')->willReturn(self::createStub(CacheItemInterface::class));
+        $pool->method('save')->willReturn(false);
+        $failure = self::failure();
+
+        $this->breaker($pool)->open($failure);
+
+        self::assertSame(
+            [['error', 'The database cannot be reached, and the circuit could not be opened: the next call tries it again.', ['retry_after' => 5, 'exception' => $failure]]],
+            $this->logger->records,
+        );
+    }
+
     public function testIsClosedWhenItsStorageDoesNotKeepTheState(): void
     {
         $pool = self::createStub(CacheItemPoolInterface::class);

@@ -5,7 +5,7 @@ doctrine:
         # that DATABASE_CONNECT_TIMEOUT bounds its wait when the database stops answering. Reusing
         # connections was measured to raise throughput in a load test (/health 289 -> 3788 requests/s,
         # /fizzbuzz 335 -> 672 requests/s at 8 connections), but a query on a reused connection to a frozen
-        # database never times out: 64 requests hung for 29.9 s, until the database resumed.
+        # database never times out: a burst of 64 requests took 29.9 s, until the database resumed.
         options:
             # pdo_pgsql passes it to libpq as "connect_timeout", which the URL cannot set through DBAL.
             # Without it, a database that does not answer holds the thread for 30 seconds.

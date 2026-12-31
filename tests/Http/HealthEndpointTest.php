@@ -10,6 +10,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Driver\AbstractException;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Exception\ConnectionException;
+use Doctrine\DBAL\Exception\DriverException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Psr\Log\AbstractLogger;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -69,6 +70,26 @@ final class HealthEndpointTest extends WebTestCase
         $this->assertHealth($client, '{"status":"degraded","database":"down"}');
         $this->assertHealth($client, '{"status":"degraded","database":"down"}');
         self::assertGreaterThan(0, self::getContainer()->get(DatabaseCircuitBreaker::class)->remainingSeconds());
+    }
+
+    public function testAnErrorThatIsNotAConnectionFailureDoesNotOpenTheCircuit(): void
+    {
+        $client = self::createClient();
+        $client->disableReboot();
+        self::getContainer()->set('cache.circuit_breaker', new class extends ArrayAdapter {
+            public function reset(): void
+            {
+            }
+        });
+        $connection = $this->createMock(Connection::class);
+        $connection->expects(self::exactly(2))->method('executeQuery')->willThrowException(
+            new DriverException(new class('boom') extends AbstractException {
+            }, null),
+        );
+        self::getContainer()->set('doctrine.dbal.default_connection', $connection);
+
+        $this->assertHealth($client, '{"status":"degraded","database":"down"}');
+        $this->assertHealth($client, '{"status":"degraded","database":"down"}');
     }
 
     // A reused connection has no deadline: see config/packages/doctrine.yaml.

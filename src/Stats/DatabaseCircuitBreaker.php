@@ -11,7 +11,8 @@ use Psr\Log\LoggerInterface;
 /**
  * Once the database cannot be reached, leaves it alone for a while, so that no thread waits for it
  * again and again. The state is one cache item, shared by the threads of the instance: the time until
- * which the circuit is open. A breaker whose storage fails is closed: it must not block the database.
+ * which the circuit is open. A breaker that cannot read or write it is closed: it must not block the
+ * database. This covers failures at run time: with APCu disabled, the pool cannot even be built.
  */
 final readonly class DatabaseCircuitBreaker
 {
@@ -48,7 +49,8 @@ final readonly class DatabaseCircuitBreaker
             return 0;
         }
 
-        return \is_float($openUntil) ? max(0, (int) ceil($openUntil - ($this->clock)())) : 0;
+        // Capped, since the wall clock can be set back.
+        return \is_float($openUntil) ? max(0, min($this->retryAfter, (int) ceil($openUntil - ($this->clock)()))) : 0;
     }
 
     public function open(ConnectionException $failure): void
@@ -58,18 +60,21 @@ final readonly class DatabaseCircuitBreaker
             return;
         }
 
-        $this->logger->error('The database cannot be reached: it is left alone for a while.', [
-            'retry_after' => $this->retryAfter,
-            'exception' => $failure,
-        ]);
-
         try {
             // One second more than the delay: the pool counts whole seconds, the value is what decides.
-            $this->pool->save($this->pool->getItem(self::KEY)
+            $opened = $this->pool->save($this->pool->getItem(self::KEY)
                 ->set(($this->clock)() + $this->retryAfter)
                 ->expiresAfter($this->retryAfter + 1));
         } catch (\Throwable $exception) {
             $this->logger->warning('The state of the database circuit breaker could not be saved.', ['exception' => $exception]);
+            $opened = false;
         }
+
+        $this->logger->error($opened
+            ? 'The database cannot be reached: it is left alone for a while.'
+            : 'The database cannot be reached, and the circuit could not be opened: the next call tries it again.', [
+                'retry_after' => $this->retryAfter,
+                'exception' => $failure,
+            ]);
     }
 }

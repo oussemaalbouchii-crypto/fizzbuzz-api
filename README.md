@@ -57,7 +57,7 @@ curl -g 'http://localhost:8080/fizzbuzz?int1=03&limit=10001&str1=fizz&str2[]=x'
 {"type":"about:blank","title":"Bad Request","status":400,"detail":"The query parameters are invalid.","errors":[{"field":"int1","message":"must be a positive integer, in digits only and without leading zero"},{"field":"int2","message":"is required"},{"field":"limit","message":"must be at most 10000"},{"field":"str2","message":"must be a string"}]}
 ```
 
-Every response carries `X-Request-Id` (yours if it is 1 to 128 characters of `A-Za-z0-9._-`, generated otherwise), which also appears in the log records of the request. `/fizzbuzz` and `/stats` send `RateLimit-Limit` and `RateLimit-Remaining`, and `429` adds `Retry-After`.
+Every response carries `X-Request-Id` (yours if it is 1 to 128 characters of `A-Za-z0-9._-`, generated otherwise), which also appears in the log records of the request. `/fizzbuzz` and `/stats` send `RateLimit-Limit` and `RateLimit-Remaining`, and `429`, like the `503` of `/stats`, adds `Retry-After`.
 
 Full contract: [openapi.yaml](openapi.yaml).
 
@@ -155,7 +155,23 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 
 These numbers come from a load test of the production image with default settings on one developer machine; they are not a benchmark.
 
-<!-- load test table -->
+Method: production image, default settings (8 threads, 256 MiB), rate limit raised, `oha` as load generator in a container on the same 12-core machine (so it shares the CPU with the application), 20 seconds per scenario (10 for `/stats` and `/health`), the same parameters in every request unless noted.
+
+| Scenario | Connections | Requests/s | Median | p99 |
+| --- | --- | --- | --- | --- |
+| `/fizzbuzz`, `limit=100` | 8 | 351 | 22 ms | 32 ms |
+| `/fizzbuzz`, `limit=100` | 64 | 328 | 188 ms | 243 ms |
+| `/fizzbuzz`, `limit=100` | 1000 | 336 | 2.9 s | 3.2 s |
+| `/fizzbuzz`, `limit=10000` | 8 | 350 | 22 ms | 33 ms |
+| `/fizzbuzz`, `limit=10000` | 64 | 325 | 197 ms | 243 ms |
+| `/fizzbuzz`, `limit=10000` | 1000 | 227 | 2.9 s | 9.8 s |
+| `/fizzbuzz`, `limit` varying (4920 distinct sets) | 64 | 354 | 177 ms | 222 ms |
+| `/stats` | 64 | 317 | 193 ms | 257 ms |
+| `/health` | 64 | 339 | 188 ms | 223 ms |
+
+- No request failed and no error was logged in these scenarios, and the hit counters in the database matched the `200` responses received (18145 hits for 18136 responses, plus the requests still in flight when the generator stopped).
+- The application container used about 5.6 CPU cores throughout and peaked at 228 MiB with 1000 connections at `limit=10000`.
+- Throughput is about the same on every endpoint and size (`limit=10000` at 1000 connections is the exception) because it is bounded by opening and authenticating one PostgreSQL connection per request; a single `/fizzbuzz` answers in about 2.5 ms (see "A connection per request" under [Known limits](#known-limits-and-next-steps)).
 
 ## Design decisions
 
@@ -167,7 +183,7 @@ These numbers come from a load test of the production image with default setting
 
 **Statistics written after the response.** In production mode the client gets the whole response before the database is touched, and a failed write cannot change it. The thread stays busy until the write ends, and a failed write is not retried. A write that cannot reach the database opens the circuit breaker; any other failed write is logged with its parameters. In debug mode the client waits for the write.
 
-**Circuit breaker on the database.** A call that cannot reach the database opens a circuit for `DATABASE_RETRY_AFTER` seconds, shared by the threads of the instance: hits are not written, `/stats` answers `503` with `Retry-After`, `/health` reports `down`, none of them waiting for the database, and one `error` line reports the opening. Without it, every request would hold its thread for as long as the connection attempt lasts. The cost is that hits are dropped, and that statistics can stay unavailable for up to that delay after the database is back.
+**Circuit breaker on the database.** A call that cannot reach the database opens a circuit for `DATABASE_RETRY_AFTER` seconds, shared by the threads of the instance: hits are not written, `/stats` answers `503` with `Retry-After`, `/health` reports `down`, none of them waiting for the database. The opening is logged at `error`; hits dropped afterwards are not logged, but each `503` of `/stats` is, at `error`, and a `/health` probe that finds the database unreachable logs a `warning`. Without it, every request that needs the database would hold its thread for as long as the connection attempt lasts. The cost is that hits are dropped, and that statistics can stay unavailable for up to that delay after the database is back.
 
 **Only successful `GET /fizzbuzz` requests count.** Rejected queries are not requests that were served. `HEAD`, used by probes and link checkers, would distort the ranking.
 
@@ -188,7 +204,8 @@ These numbers come from a load test of the production image with default setting
 - **A database outage costs a wait per retry.** `/fizzbuzz` responses stay correct. The first calls that fail wait for the connection to be given up, then database calls are skipped for `DATABASE_RETRY_AFTER` seconds, after which they are tried again. Measured with 64 requests to `/fizzbuzz`, 32 at a time, on one instance: 0.3 s with the database up, 1.0 s with it stopped, 2.0 s when it stops answering (the slowest request takes about the same); 25 ms once the circuit is open.
 - **Hits are lost during an outage.** While the database cannot be reached, hits are dropped: they are neither replayed nor counted. A process that dies between response and write loses its hit too.
 - **No statement timeout.** `DATABASE_CONNECT_TIMEOUT` bounds the connection, nothing bounds a query on an open one. A request caught mid-query when the database freezes holds its thread until the database resumes: in 8 freezes under load, 0 to 2 of the 8 threads were caught.
-- **A connection per request.** Each request that touches the database opens and authenticates its own PostgreSQL connection, which bounds throughput on one instance. Persistent connections were measured and rejected: `/fizzbuzz` went from 335 to 672 requests per second at 8 connections, but a query on a reused connection to a frozen database never times out, and every thread ended up waiting. Next, if throughput matters: a connection pooler with a query timeout, such as PgBouncer, which gives both.
+- **A connection per request.** Each request that touches the database opens and authenticates its own PostgreSQL connection, which bounds throughput on one instance to about 350 requests per second here (see [Performance](#performance)). Persistent connections were measured and rejected: in that experiment `/fizzbuzz` went from 335 to 672 requests per second at 8 connections, but a query on a reused connection to a frozen database never times out, and every thread ended up waiting. Next, if throughput matters: a connection pooler with a query timeout, such as PgBouncer, which should give both (not measured), provided that the application keeps its connections to the pooler or that authenticating to it is cheap.
+- **Concurrent connections.** Requests beyond the 8 threads wait in a queue, each holding memory and a thread of the web server. Measured with `/fizzbuzz` at `limit=100`, on one instance with default limits: 1000 concurrent connections are served, with latency rising to seconds (median 2.9 s). At 3000 the container stays at its 256 MiB memory limit, with a median of 5 to 9 s: no restart and no out-of-memory kill in bursts of 10 and 30 seconds, but no headroom either. Nothing caps the waiting requests, so a proxy in front must limit the connections per instance, or the queue wait must be bounded (FrankenPHP `max_wait_time`).
 - **The rate limit is local.** A global limit belongs to the gateway. The shared memory (32 MiB) holds about 80,000 clients (measured); when full and nothing has expired, all counts restart from zero.
 - **`/health` is not rate limited**, and it queries the database unless the circuit is open.
 - **No authentication.** It was not requested.

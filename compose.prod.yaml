@@ -23,7 +23,11 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 256m
-    pids_limit: 200
+    # The web server needs a thread per request that waits for a PHP thread. Under a limit of 200, the
+    # process died (pthread_create failed) when 1000 or more connections arrived at once. Measured with a
+    # limit of 4096: 31 processes and threads at 64 connections, 219 at 1000, 1161 at 3000 (sampled every
+    # 2 s, so real peaks are higher). At 3000, mem_limit is what gives way first.
+    pids_limit: 2048
     restart: unless-stopped
     environment:
       APP_ENV: prod

@@ -149,7 +149,8 @@ final class StatsEndpointTest extends WebTestCase
         $this->client->request('GET', '/stats');
         self::assertResponseStatusCodeSame(503);
         self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
-        // The failing call itself: the full delay of the circuit.
+        // The failing call itself, with the full delay: the array pool of the circuit breaker is emptied
+        // between two requests, so this one does not find the circuit opened by the first.
         self::assertResponseHeaderSame('Retry-After', '5');
         self::assertTrue($this->client->getResponse()->headers->hasCacheControlDirective('no-store'));
         self::assertSame(
