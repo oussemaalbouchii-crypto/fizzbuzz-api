@@ -9,6 +9,9 @@ framework:
             # and the threads of one instance share it.
             cache.rate_limits:
                 adapter: cache.adapter.apcu
+            # State of the database circuit breaker, shared by the threads of one instance.
+            cache.circuit_breaker:
+                adapter: cache.adapter.apcu
 
 # In memory only, so that no test leaves a count behind for the next one.
 when@test:
@@ -16,4 +19,6 @@ when@test:
         cache:
             pools:
                 cache.rate_limits:
+                    adapter: cache.adapter.array
+                cache.circuit_breaker:
                     adapter: cache.adapter.array

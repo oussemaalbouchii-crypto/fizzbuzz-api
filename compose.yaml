@@ -11,6 +11,7 @@ services:
       FIZZBUZZ_MAX_LIMIT:
       FIZZBUZZ_MAX_STRING_LENGTH:
       DATABASE_CONNECT_TIMEOUT:
+      DATABASE_RETRY_AFTER:
       RATE_LIMIT_PER_MINUTE:
       TRUSTED_PROXIES:
       # Read by the web server, not by PHP. Given a default here as well: empty, it would stop the server.

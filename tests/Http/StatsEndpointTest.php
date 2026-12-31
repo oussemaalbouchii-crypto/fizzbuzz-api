@@ -7,16 +7,21 @@ namespace App\Tests\Http;
 use App\Domain\FizzBuzzRequest;
 use App\Http\ExceptionListener;
 use App\Http\StatsController;
+use App\Stats\CircuitBreakingRequestStatsRepository;
+use App\Stats\DatabaseCircuitBreaker;
 use App\Stats\DbalRequestStatsRepository;
 use App\Stats\RecordRequestListener;
 use App\Stats\RequestStatsRepository;
 use App\Stats\TopRequest;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Driver\AbstractException;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Exception\ConnectionException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Psr\Log\AbstractLogger;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\TerminateEvent;
@@ -132,7 +137,10 @@ final class StatsEndpointTest extends WebTestCase
     {
         // Nothing listens on port 1: a real connection failure, without stopping the database.
         $unreachable = DriverManager::getConnection(['driver' => 'pdo_pgsql', 'host' => '127.0.0.1', 'port' => 1, 'user' => 'app', 'dbname' => 'app']);
-        self::getContainer()->set(RequestStatsRepository::class, new DbalRequestStatsRepository($unreachable));
+        self::getContainer()->set(RequestStatsRepository::class, new CircuitBreakingRequestStatsRepository(
+            new DbalRequestStatsRepository($unreachable),
+            self::getContainer()->get(DatabaseCircuitBreaker::class),
+        ));
         $this->client->disableReboot();
 
         $this->client->request('GET', self::FIZZ_BUZZ);
@@ -141,11 +149,36 @@ final class StatsEndpointTest extends WebTestCase
         $this->client->request('GET', '/stats');
         self::assertResponseStatusCodeSame(503);
         self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
+        // The failing call itself: the full delay of the circuit.
+        self::assertResponseHeaderSame('Retry-After', '5');
         self::assertTrue($this->client->getResponse()->headers->hasCacheControlDirective('no-store'));
         self::assertSame(
             ['type' => 'about:blank', 'title' => 'Service Unavailable', 'status' => 503, 'detail' => 'An unexpected error occurred.'],
             json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR),
         );
+    }
+
+    public function testAnOpenCircuitAnswersAtOnceAndLeavesFizzBuzzAlone(): void
+    {
+        $this->client->disableReboot();
+        self::getContainer()->set('cache.circuit_breaker', new class extends ArrayAdapter {
+            public function reset(): void
+            {
+            }
+        });
+        self::getContainer()->get(DatabaseCircuitBreaker::class)->open(new ConnectionException(new class('boom') extends AbstractException {
+        }, null));
+
+        $this->client->request('GET', self::FIZZ_BUZZ);
+        self::assertResponseStatusCodeSame(200);
+        self::assertStringStartsWith('["1","2","fizz"', (string) $this->client->getResponse()->getContent());
+
+        $this->client->request('GET', '/stats');
+        self::assertResponseStatusCodeSame(503);
+        self::assertResponseHeaderSame('Content-Type', 'application/problem+json');
+        self::assertContains($this->client->getResponse()->headers->get('Retry-After'), ['4', '5']);
+        // The database is up: nothing was written because nothing was tried.
+        self::assertSame(0, self::getContainer()->get(Connection::class)->fetchOne('SELECT count(*) FROM fizzbuzz_request_stats'));
     }
 
     private function assertStats(string $body): void

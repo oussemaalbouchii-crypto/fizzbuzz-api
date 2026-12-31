@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use App\Stats\DatabaseUnavailableException;
 use Doctrine\DBAL\Exception\ConnectionException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
@@ -31,6 +32,7 @@ final readonly class ExceptionListener
         $exception = $event->getThrowable();
         [$status, $headers] = match (true) {
             $exception instanceof HttpExceptionInterface => [$exception->getStatusCode(), $exception->getHeaders()],
+            $exception instanceof DatabaseUnavailableException => [503, ['Retry-After' => (string) $exception->retryAfter]],
             // The database cannot be reached: the failure is temporary, unlike other database errors.
             $exception instanceof ConnectionException => [503, []],
             default => [500, []],

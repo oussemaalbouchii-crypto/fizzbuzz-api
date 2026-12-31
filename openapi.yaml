@@ -140,6 +140,9 @@ paths:
         The parameters of the most served sequence and the number of times it was served. On a tie, the
         one seen first wins. Only successful `GET /fizzbuzz` requests are counted, after their response
         is sent. Rate limited.
+
+        After the database could not be reached, it is left alone for `DATABASE_RETRY_AFTER` seconds,
+        5 by default: this endpoint answers `503` meanwhile, and the sequences served are not counted.
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:
@@ -165,9 +168,12 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/RateLimitedServerError'}
         '503':
-          description: The database cannot be reached.
+          description: >-
+            The database cannot be reached. `Retry-After` is the time left before it is tried again, at
+            least 1 second.
           headers:
             X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+            Retry-After: {$ref: '#/components/headers/Retry-After'}
             RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
             RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
           content:
@@ -187,6 +193,9 @@ paths:
       description: |
         `200` as long as the application runs, even when the database is down, because `/fizzbuzz`
         does not need it. The body reports the database. Not rate limited.
+
+        After the database could not be reached, `down` is reported without querying it for
+        `DATABASE_RETRY_AFTER` seconds, 5 by default, even if it is back.
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:

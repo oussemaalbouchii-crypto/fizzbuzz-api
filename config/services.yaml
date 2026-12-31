@@ -13,6 +13,7 @@ parameters:
     app.default_fizzbuzz_max_string_length: 32
     app.default_database_connect_timeout: 2
     app.default_rate_limit_per_minute: 120
+    app.default_database_retry_after: 5
 
 services:
     # default configuration for services in *this* file
@@ -31,3 +32,14 @@ services:
         arguments:
             $maxLimit: '%env(int:default:app.default_fizzbuzz_max_limit:FIZZBUZZ_MAX_LIMIT)%'
             $maxStringLength: '%env(int:default:app.default_fizzbuzz_max_string_length:FIZZBUZZ_MAX_STRING_LENGTH)%'
+
+    # The statistics go to the database through the circuit breaker.
+    App\Stats\RequestStatsRepository: '@App\Stats\DbalRequestStatsRepository'
+
+    App\Stats\CircuitBreakingRequestStatsRepository:
+        decorates: App\Stats\RequestStatsRepository
+
+    App\Stats\DatabaseCircuitBreaker:
+        arguments:
+            $pool: '@cache.circuit_breaker'
+            $retryAfter: '%env(int:default:app.default_database_retry_after:DATABASE_RETRY_AFTER)%'

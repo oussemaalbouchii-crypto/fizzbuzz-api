@@ -74,6 +74,7 @@ Set these as environment variables of the host shell when you use Compose, for e
 | `TRUSTED_PROXIES` | `127.0.0.1` | Addresses or CIDR ranges whose `X-Forwarded-*` headers are trusted. |
 | `FRANKENPHP_NUM_THREADS` | `8` | Requests served at the same time. |
 | `DATABASE_CONNECT_TIMEOUT` | `2` | Seconds to wait for a database connection (libpq applies at least 2). `0` waits forever. |
+| `DATABASE_RETRY_AFTER` | `5` | Seconds during which the database is left alone after it could not be reached (see [Design decisions](#design-decisions)). A positive integer. |
 | `DATABASE_URL` | built by Compose | To set only when running without this Compose file. |
 | `POSTGRES_PASSWORD` | `!ChangeMe!` | Required, with no default, by the production stack. Inserted as is into `DATABASE_URL`, so it must be URL-safe. |
 | `POSTGRES_USER`, `POSTGRES_DB` | `app`, `app` | Database user and name. |
@@ -127,7 +128,7 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 
 **Quality gate.** [grumphp.yml](grumphp.yml) defines it once, for the pre-commit hook, `make qa` and CI: Composer validation, PHP CS Fixer, PHPStan at level `max` with strict rules, YAML lint, forbidden calls (`dump`, `die` and the like) and, on commit, Conventional Commits.
 
-**Tests.** `make test` covers the generator, the parser, each endpoint and error format, the rate limiter, and the statistics repository against PostgreSQL, including processes recording the same new request at once. Code is in `src/Domain` (no framework), `src/Http` and `src/Stats`.
+**Tests.** `make test` covers the generator, the parser, each endpoint and error format, the rate limiter, the circuit breaker, and the statistics repository against PostgreSQL, including processes recording the same new request at once. Code is in `src/Domain` (no framework), `src/Http` and `src/Stats`.
 
 **CI.** [ci.yml](.github/workflows/ci.yml) runs make targets only, on pull requests, pushes to `main`, manual dispatch and weekly (pinned versions also pin their vulnerabilities):
 
@@ -148,7 +149,13 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 | FrankenPHP 1.14.3 | Web server and PHP in one process |
 | PostgreSQL 18 | Supported until November 2030 |
 | Doctrine DBAL 4, no ORM | The statistics need two SQL statements |
-| APCu, Symfony RateLimiter | Rate limit state without another service |
+| APCu, Symfony RateLimiter | Rate limit and circuit breaker state without another service |
+
+## Performance
+
+These numbers come from a load test of the production image with default settings on one developer machine; they are not a benchmark.
+
+<!-- load test table -->
 
 ## Design decisions
 
@@ -158,13 +165,15 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 
 **Hash as primary key.** The key is the SHA-256 of the five typed parameters, so a row is identified by 32 bytes whatever the string length. The parameters are stored beside it. The key means nothing to a human reading the table.
 
-**Statistics written after the response.** In production mode the client gets the whole response before the database is touched, and a failed write cannot change it. The thread stays busy until the write ends, and a failed write is logged, not retried. In debug mode the client waits for the write.
+**Statistics written after the response.** In production mode the client gets the whole response before the database is touched, and a failed write cannot change it. The thread stays busy until the write ends, and a failed write is not retried. A write that cannot reach the database opens the circuit breaker; any other failed write is logged with its parameters. In debug mode the client waits for the write.
+
+**Circuit breaker on the database.** A call that cannot reach the database opens a circuit for `DATABASE_RETRY_AFTER` seconds, shared by the threads of the instance: hits are not written, `/stats` answers `503` with `Retry-After`, `/health` reports `down`, none of them waiting for the database, and one `error` line reports the opening. Without it, every request would hold its thread for as long as the connection attempt lasts. The cost is that hits are dropped, and that statistics can stay unavailable for up to that delay after the database is back.
 
 **Only successful `GET /fizzbuzz` requests count.** Rejected queries are not requests that were served. `HEAD`, used by probes and link checkers, would distort the ranking.
 
 **No shared HTTP cache.** A sequence depends only on its parameters and would cache well, but a cached response never reaches the application, so the statistics would be wrong. Every response is `no-store`, and repeated requests are recomputed.
 
-**Health check stays `200` when the database is down.** `/fizzbuzz` does not need the database, so its outage must not take instances out of service. Monitoring has to read the body, or alert on the logged warnings.
+**Health check stays `200` when the database is down.** `/fizzbuzz` does not need the database, so its outage must not take instances out of service. Monitoring has to read the body, or alert on the logged errors and warnings. While the circuit is open, `/health` answers `down` without querying.
 
 **Per-instance, approximate rate limit.** A sliding window per IPv4 address or IPv6 /64, held in APCu shared memory, needs no extra service. It takes no lock: with a limit of 120 and 600 requests sent 8 at a time, up to 128 were accepted (measured in the production stack). Each instance counts on its own, and a restart resets the counts.
 
@@ -176,11 +185,12 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 
 - **The statistics table grows without bound.** Each distinct set of parameters adds a row. Next: a retention rule, or a periodic purge of rare entries.
 - **One hot row.** All hits of a popular request update the same row, which serializes writes at very high rates. Next: batch or shard the counters.
-- **A database outage slows everything.** `/fizzbuzz` responses stay correct, but each successful request then holds its thread while the write fails. Measured with 64 requests, 32 at a time, on one instance: 1 s with the database up, 7 s with it stopped, 14 s when it stops answering (slowest request 8 s, `/health` 4 s against a 5 s probe timeout). More load could get the instance marked unhealthy. Next: stop trying for a few seconds after a failure, or queue the hits.
-- **Hits can be lost.** If the database is unreachable, or the process dies between response and write, the hit is not counted.
-- **No statement timeout.** The connection is bounded, a query on an open connection is not.
+- **A database outage costs a wait per retry.** `/fizzbuzz` responses stay correct. The first calls that fail wait for the connection to be given up, then database calls are skipped for `DATABASE_RETRY_AFTER` seconds, after which they are tried again. Measured with 64 requests to `/fizzbuzz`, 32 at a time, on one instance: 0.3 s with the database up, 1.0 s with it stopped, 2.0 s when it stops answering (the slowest request takes about the same); 25 ms once the circuit is open.
+- **Hits are lost during an outage.** While the database cannot be reached, hits are dropped: they are neither replayed nor counted. A process that dies between response and write loses its hit too.
+- **No statement timeout.** `DATABASE_CONNECT_TIMEOUT` bounds the connection, nothing bounds a query on an open one. A request caught mid-query when the database freezes holds its thread until the database resumes: in 8 freezes under load, 0 to 2 of the 8 threads were caught.
+- **A connection per request.** Each request that touches the database opens and authenticates its own PostgreSQL connection, which bounds throughput on one instance. Persistent connections were measured and rejected: `/fizzbuzz` went from 335 to 672 requests per second at 8 connections, but a query on a reused connection to a frozen database never times out, and every thread ended up waiting. Next, if throughput matters: a connection pooler with a query timeout, such as PgBouncer, which gives both.
 - **The rate limit is local.** A global limit belongs to the gateway. The shared memory (32 MiB) holds about 80,000 clients (measured); when full and nothing has expired, all counts restart from zero.
-- **`/health` is not rate limited**, and it queries the database.
+- **`/health` is not rate limited**, and it queries the database unless the circuit is open.
 - **No authentication.** It was not requested.
 - **Image size.** 311 MB uncompressed on linux/amd64: FrankenPHP base 231 MB, a second copy of its binary (made by removing its file capability) 62 MB, extensions and Alpine upgrades 4 MB, application 14 MB.
 - **Memory headroom.** In a load test of the production image with default settings and the rate limit raised (1000 concurrent connections requesting `limit=10000` for 20 seconds), the application container peaked at 228 MiB of its 256 MiB, with no restart and no out-of-memory kill. In the worst case the requests (64 MiB), opcache (128 MiB), APCu (32 MiB) and the server process (about 45 MiB) add up to about 270 MiB, more than the limit (details in `.env`). Raising `FIZZBUZZ_MAX_LIMIT` to 100000 takes a request to 50 MiB and a 25 MiB body.
