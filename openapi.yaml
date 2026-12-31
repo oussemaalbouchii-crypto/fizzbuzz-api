@@ -1,0 +1,355 @@
+openapi: 3.1.0
+
+info:
+  title: FizzBuzz API
+  version: 1.0.0
+  license:
+    name: Proprietary
+    identifier: LicenseRef-proprietary
+  description: |
+    Returns fizz-buzz sequences and reports the most frequent request.
+
+    Every response of the application carries `X-Request-Id` and `Cache-Control: no-store, private`.
+    Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details
+    (`application/problem+json`). An unknown path, including a known one with a trailing slash, answers
+    `404`. `HEAD` is accepted wherever `GET` is, and is not counted in the statistics.
+
+    A `Host` header that is not a valid host name is answered `400`, on every path: in plain text when
+    the web server rejects it, otherwise as a problem document without `errors`.
+
+    There is no authentication.
+
+servers:
+  - url: http://localhost:8080
+    description: Development stack
+
+security: []
+
+tags:
+  - name: fizzbuzz
+    description: Sequence generation.
+  - name: statistics
+    description: Request counting.
+  - name: operations
+    description: Endpoints for the platform that runs the service.
+
+paths:
+  /fizzbuzz:
+    get:
+      tags: [fizzbuzz]
+      operationId: getFizzBuzz
+      summary: Generate a sequence
+      description: |
+        The numbers from 1 to `limit`: multiples of `int1` are replaced by `str1`, multiples of `int2`
+        by `str2`, multiples of both by `str1` followed by `str2`.
+
+        Values are accepted as written or rejected, never converted. Integers are digits only, without
+        sign, spaces or leading zero. Unknown parameters are ignored.
+
+        A successful `GET` is counted in the statistics. Rate limited.
+      parameters:
+        - name: int1
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+          example: 3
+        - name: int2
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+          example: 5
+        - name: limit
+          in: query
+          required: true
+          description: The maximum is `FIZZBUZZ_MAX_LIMIT`, 10000 by default.
+          schema: {type: integer, minimum: 1, maximum: 10000}
+          example: 15
+        - name: str1
+          in: query
+          required: true
+          description: >-
+            Valid UTF-8 without control characters. The maximum length, in characters, is
+            `FIZZBUZZ_MAX_STRING_LENGTH`, 32 by default.
+          schema: {type: string, minLength: 1, maxLength: 32, pattern: '^\P{Cc}+$'}
+          example: fizz
+        - name: str2
+          in: query
+          required: true
+          description: Same rules as `str1`.
+          schema: {type: string, minLength: 1, maxLength: 32, pattern: '^\P{Cc}+$'}
+          example: buzz
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The sequence.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+            RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+            RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: string}
+              example: ["1", "2", "fizz", "4", "buzz", "fizz", "7", "8", "fizz", "buzz", "11", "fizz", "13", "14", "fizzbuzz"]
+        '400':
+          description: >-
+            One or more parameters are invalid, and every invalid one is listed. Or the `Host` header is
+            not a valid host name: the problem then has no `errors`, and no `RateLimit-*` header is sent.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+            RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+            RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ValidationProblem'
+                  - $ref: '#/components/schemas/Problem'
+              examples:
+                invalid:
+                  summary: int1=03&limit=10001&str1=fizz&str2[]=x
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The query parameters are invalid.
+                    errors:
+                      - {field: int1, message: "must be a positive integer, in digits only and without leading zero"}
+                      - {field: int2, message: is required}
+                      - {field: limit, message: must be at most 10000}
+                      - {field: str2, message: must be a string}
+                invalidHost:
+                  summary: 'Host: a$b'
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The request could not be processed.
+        '404': {$ref: '#/components/responses/NotFound'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/RateLimitedServerError'}
+
+  /stats:
+    get:
+      tags: [statistics]
+      operationId: getStats
+      summary: Most frequent request
+      description: |
+        The parameters of the most served sequence and the number of times it was served. On a tie, the
+        one seen first wins. Only successful `GET /fizzbuzz` requests are counted, after their response
+        is sent. Rate limited.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The most frequent request, or `null` and 0 when none was recorded.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+            RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+            RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Stats'}
+              examples:
+                recorded:
+                  value:
+                    request: {int1: 3, int2: 5, limit: 15, str1: fizz, str2: buzz}
+                    hits: 1
+                empty:
+                  value: {request: null, hits: 0}
+        '400': {$ref: '#/components/responses/InvalidHost'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/RateLimitedServerError'}
+        '503':
+          description: The database cannot be reached.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+            RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+            RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: about:blank
+                title: Service Unavailable
+                status: 503
+                detail: An unexpected error occurred.
+
+  /health:
+    get:
+      tags: [operations]
+      operationId: getHealth
+      summary: Health check
+      description: |
+        `200` as long as the application runs, even when the database is down, because `/fizzbuzz`
+        does not need it. The body reports the database. Not rate limited.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The application runs.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              examples:
+                up:
+                  value: {status: ok, database: up}
+                down:
+                  value: {status: degraded, database: down}
+        '400': {$ref: '#/components/responses/InvalidHost'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+
+components:
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: >-
+        Kept and returned when it matches the pattern. Otherwise, or when absent, an id is generated.
+      schema: {type: string, pattern: '^[A-Za-z0-9._-]{1,128}$'}
+      example: my-trace-42
+
+  headers:
+    X-Request-Id:
+      description: Id of the request, also written in its log records.
+      schema: {type: string}
+      example: 149883077f62b743c4cbe901931bda14
+    RateLimit-Limit:
+      description: Requests accepted per minute from one client (`RATE_LIMIT_PER_MINUTE`).
+      schema: {type: integer}
+      example: 120
+    RateLimit-Remaining:
+      description: Requests still accepted in the current window.
+      schema: {type: integer, minimum: 0}
+      example: 118
+    Retry-After:
+      description: Seconds to wait before retrying.
+      schema: {type: integer, minimum: 1}
+      example: 61
+    Allow:
+      description: Allowed methods.
+      schema: {type: string}
+      example: GET
+
+  responses:
+    InvalidHost:
+      description: The `Host` header is not a valid host name.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: The request could not be processed.
+    NotFound:
+      description: Unknown path, such as this one with a trailing slash.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Not Found
+            status: 404
+            detail: The requested resource does not exist.
+    MethodNotAllowed:
+      description: A method other than `GET` or `HEAD` was used on this path.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+        Allow: {$ref: '#/components/headers/Allow'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Method Not Allowed
+            status: 405
+            detail: This method is not allowed for this resource.
+    TooManyRequests:
+      description: The client is above its limit.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+        Retry-After: {$ref: '#/components/headers/Retry-After'}
+        RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+        RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Too Many Requests
+            status: 429
+            detail: Too many requests, retry later.
+    RateLimitedServerError:
+      description: Unexpected error. The cause is in the logs only.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+        RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+        RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          example:
+            type: about:blank
+            title: Internal Server Error
+            status: 500
+            detail: An unexpected error occurred.
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type: {type: string, const: about:blank}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+    ValidationProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field: {type: string, enum: [int1, int2, limit, str1, str2]}
+                  message: {type: string}
+    Stats:
+      type: object
+      required: [request, hits]
+      properties:
+        request:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [int1, int2, limit, str1, str2]
+              properties:
+                int1: {type: integer, format: int64}
+                int2: {type: integer, format: int64}
+                limit: {type: integer}
+                str1: {type: string}
+                str2: {type: string}
+        hits: {type: integer, format: int64, minimum: 0}
+    Health:
+      type: object
+      required: [status, database]
+      properties:
+        status: {type: string, enum: [ok, degraded]}
+        database: {type: string, enum: [up, down]}

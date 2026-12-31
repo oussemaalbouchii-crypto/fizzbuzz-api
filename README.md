@@ -1,139 +1,135 @@
 # FizzBuzz API
 
-A production-ready FizzBuzz REST API. This first commit delivers the technical stack only: there is no application endpoint yet. The endpoints arrive in the following commits.
+[![ci](https://github.com/oussemaalbouchii-crypto/fizzbuzz-api/actions/workflows/ci.yml/badge.svg)](https://github.com/oussemaalbouchii-crypto/fizzbuzz-api/actions/workflows/ci.yml)
 
-## Requirements
+A REST API that returns fizz-buzz sequences with your own divisors and words, and reports the request served most often.
+Symfony 7.4, PHP 8.5, FrankenPHP and PostgreSQL 18.
 
-- Docker with Docker Compose 2.24.0 or later (`compose.override.yaml` uses the `!reset` tag, which earlier versions do not apply reliably)
-- `make`
+## Quick start
 
-Nothing else is needed on the host: PHP and Composer run in containers. The first build downloads images and packages, so it needs network access.
-
-## Install
+You need Docker with Docker Compose 2.24.0 or later, and `make`. PHP and Composer run in containers. The first build needs network access.
 
 ```bash
 make install
 ```
 
-This builds the development image, installs the Composer dependencies, installs the git hooks, starts the application and PostgreSQL, waits until PostgreSQL accepts connections and the web server is up, and applies the database migrations (none yet). The application then listens on <http://localhost:8080>.
-
-To publish another host port:
+The API then listens on <http://localhost:8080>. For another port, pass `HTTP_PORT=8090` to `make install` and to every later command that starts the stack.
 
 ```bash
-make install HTTP_PORT=8090
+curl 'http://localhost:8080/fizzbuzz?int1=3&int2=5&limit=15&str1=fizz&str2=buzz'
 ```
 
-The value is not saved: pass it again to every command that starts the stack, for example `make up HTTP_PORT=8090`.
-
-## Commands
-
-| Command | Description |
-| --- | --- |
-| `make help` | List the available targets (default) |
-| `make ci-setup` | Build the dev image and install the dependencies, without starting the stack |
-| `make install` | Build the images, install the dependencies and start the stack |
-| `make up` | Start the stack, rebuilding the image if needed |
-| `make down` | Stop the stack, keeping the database volume |
-| `make reset` | Stop the stack and delete the database volume |
-| `make logs` | Follow the logs |
-| `make sh` | Open a shell in the running app container |
-| `make composer` | Run Composer, e.g. `make composer c="require foo/bar"` |
-| `make migrate` | Apply the database migrations |
-| `make test` | Run the test suite against the test database |
-| `make qa` | Run the quality checks of `grumphp.yml` on the whole code base |
-| `make fix` | Fix the coding standard |
-| `make hooks` | Install the git hooks, which run GrumPHP in the app container |
-| `make prod-build` | Build the production image |
-| `make prod-smoke` | Start the production stack, check its hardening, then delete it |
-| `make lint-docker` | Lint the Dockerfile with hadolint |
-| `make audit` | Audit the dependencies, the production image and the Dockerfile |
-
-## Stack
-
-| Component | Version | Reason |
-| --- | --- | --- |
-| Symfony | 7.4 LTS | Long-term support: bug fixes until November 2028, security fixes until November 2029. |
-| PHP | 8.5 | Active support until the end of 2027, and the newest syntax the pinned PHP CS Fixer supports (8.6 dates from November 2026). |
-| FrankenPHP | 1.14.3 | One container instead of a web server plus a PHP process manager. |
-| FrankenPHP classic mode | | Each request starts from a clean state. |
-| PostgreSQL | 18 | Supported until November 2030, with more minor releases behind it than 19. |
-| Doctrine DBAL, no ORM | 4.6 | The data access will be a handful of explicit SQL statements. |
-
-Docker images are pinned by tag and digest, PHP packages by `composer.lock`.
-
-## Quality gates
-
-`grumphp.yml` is the single definition of the quality checks:
-
-- `composer.json` validation;
-- PHP CS Fixer (Symfony rule sets, strict types);
-- PHPStan at level `max`, with the strict rules and the Symfony and PHPUnit extensions;
-- YAML lint;
-- forbidden calls (`var_dump`, `dump`, `dd`, `print_r`, `var_export`, `exit`, `die`);
-- Conventional Commits subject of 72 characters at most (commit message hook only).
-
-The pre-commit hook runs these checks when you commit, and CI runs them on the whole code base with `make qa`. Tests are not part of the hook: they run with `make test` and in CI.
-
-Git hooks are installed by `make install` or `make hooks` only. The GrumPHP Composer plugin is disabled on purpose, so that `composer install` never writes hooks. The hooks run GrumPHP inside the app container, so `make install` must have been run first.
-
-## Production image
-
-`make prod-build` builds `fizzbuzz-api:local`. The image runs as a non-root user (UID 10001). The application code and dependencies are owned by root; in the application directory, only `var/share` is writable.
-
-`compose.prod.yaml` adds, for the application container, a read-only root filesystem, no Linux capabilities and `no-new-privileges`. `var/share` is then held in memory, so its content is lost when the container is recreated. The production stack is a separate Compose project (`fizzbuzz-api-prod`) with its own database volume.
-
-`APP_SECRET` and `POSTGRES_PASSWORD` are required and have no default. The password is inserted as is into the database URL, so it must be URL-safe. PostgreSQL applies it when the volume is first created.
+```json
+["1","2","fizz","4","buzz","fizz","7","8","fizz","buzz","11","fizz","13","14","fizzbuzz"]
+```
 
 ```bash
-export APP_SECRET='<random secret>'
-export POSTGRES_PASSWORD='<random URL-safe password>'
-docker compose -f compose.yaml -f compose.prod.yaml up -d --build --wait
+curl 'http://localhost:8080/stats'
+```
+
+```json
+{"request":{"int1":3,"int2":5,"limit":15,"str1":"fizz","str2":"buzz"},"hits":1}
+```
+
+## API
+
+| Endpoint | Returns | Errors |
+| --- | --- | --- |
+| `GET /fizzbuzz` | The numbers from 1 to `limit`, multiples of `int1` replaced by `str1`, of `int2` by `str2`, of both by `str1str2` | `400`, `429`, `500` |
+| `GET /stats` | The most served set of parameters and its hit count; `{"request":null,"hits":0}` before the first one | `400`, `429`, `500`, `503` |
+| `GET /health` | `{"status":"ok","database":"up"}`, or `degraded` and `down` | `400` |
+
+All five parameters of `/fizzbuzz` are required:
+
+- `int1`, `int2`: positive integers, digits only, no leading zero;
+- `limit`: the same, at most 10000;
+- `str1`, `str2`: 1 to 32 characters of valid UTF-8, no control characters.
+
+Integers above the 64-bit maximum are refused. Unknown parameters are ignored.
+
+Errors are `application/problem+json` (RFC 9457); unknown paths answer `404`, other methods `405`. A `Host` header that is not a valid host name is answered `400` on every path, in plain text when the web server rejects it. A `400` on the parameters lists every invalid one:
+
+```bash
+curl -g 'http://localhost:8080/fizzbuzz?int1=03&limit=10001&str1=fizz&str2[]=x'
+```
+
+```json
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"The query parameters are invalid.","errors":[{"field":"int1","message":"must be a positive integer, in digits only and without leading zero"},{"field":"int2","message":"is required"},{"field":"limit","message":"must be at most 10000"},{"field":"str2","message":"must be a string"}]}
+```
+
+Every response carries `X-Request-Id` (yours if it is 1 to 128 characters of `A-Za-z0-9._-`, generated otherwise), which also appears in the log records of the request. `/fizzbuzz` and `/stats` send `RateLimit-Limit` and `RateLimit-Remaining`, and `429` adds `Retry-After`.
+
+Full contract: [openapi.yaml](openapi.yaml).
+
+## Configuration
+
+Set these as environment variables of the host shell when you use Compose, for example `RATE_LIMIT_PER_MINUTE=600 make up`. Defaults are in `.env`, or in `compose.yaml` for `HTTP_PORT` and `POSTGRES_*`. Inside the containers, `.env.local` does not override the variables that Compose forwards.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_SECRET` | none | Symfony secret. Required by the production stack; development uses the value in `.env.dev`. |
+| `FIZZBUZZ_MAX_LIMIT` | `10000` | Largest `limit`. Memory per request grows with it (see [Known limits](#known-limits-and-next-steps)). |
+| `FIZZBUZZ_MAX_STRING_LENGTH` | `32` | Largest length of `str1` and `str2`, in characters. |
+| `RATE_LIMIT_PER_MINUTE` | `120` | Requests per minute and client on `/fizzbuzz` and `/stats`, per instance. A positive integer; it cannot be turned off. |
+| `TRUSTED_PROXIES` | `127.0.0.1` | Addresses or CIDR ranges whose `X-Forwarded-*` headers are trusted. |
+| `FRANKENPHP_NUM_THREADS` | `8` | Requests served at the same time. |
+| `DATABASE_CONNECT_TIMEOUT` | `2` | Seconds to wait for a database connection (libpq applies at least 2). `0` waits forever. |
+| `DATABASE_URL` | built by Compose | To set only when running without this Compose file. |
+| `POSTGRES_PASSWORD` | `!ChangeMe!` | Required, with no default, by the production stack. Inserted as is into `DATABASE_URL`, so it must be URL-safe. |
+| `POSTGRES_USER`, `POSTGRES_DB` | `app`, `app` | Database user and name. |
+| `HTTP_PORT` | `8080` | Host port of the application. |
+
+`.env` also holds `APP_ENV`, `APP_SHARE_DIR` and `DEFAULT_URI`, which need no change.
+
+**Behind a reverse proxy, set `TRUSTED_PROXIES`** to the proxy's address as the application sees it, or all clients share one limit. Never list a range that clients connect from directly: they could forge their address.
+
+## Running in production
+
+`compose.prod.yaml` runs the production image as a separate Compose project (`fizzbuzz-api-prod`) with its own database volume. Stop the development stack first, or choose another `HTTP_PORT`.
+
+```bash
+export APP_SECRET="$(openssl rand -hex 32)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+make prod-migrate
+docker compose -f compose.yaml -f compose.prod.yaml up -d --wait
+curl 'http://localhost:8080/health'
 docker compose -f compose.yaml -f compose.prod.yaml down
 ```
 
-The application serves plain HTTP on port 8080, published on all host interfaces (`HTTP_PORT` changes the host port). It is meant to sit behind a TLS-terminating reverse proxy or load balancer: do not expose it directly.
+Generate both secrets once and store them; `openssl` is only an example, any random URL-safe value works. On later deployments export the stored values, since PostgreSQL applies the password only when the volume is first created.
 
-### Size
+`make prod-migrate` builds the image and applies the migrations. Run it on each deployment, before starting the new version: nothing migrates at start-up.
 
-About 309 MB uncompressed on linux/amd64:
+The application serves plain HTTP on port 8080, published on all host interfaces. Put it behind a TLS-terminating proxy or load balancer. Logs are JSON on stderr, access logs on stdout.
 
-| Part | Size |
+The image runs as UID 10001 on a root-owned, read-only application. Compose adds a read-only root filesystem, no Linux capabilities, `no-new-privileges` and memory and process limits.
+
+## Development
+
+| Command | Description |
 | --- | --- |
-| FrankenPHP base image (Alpine, PHP, server) | 231 MB |
-| Second copy of the FrankenPHP binary, written when its file capability is removed | 62 MB |
-| PHP extensions and Alpine package upgrades | 3 MB |
-| Application, dependencies and warmed cache | 13 MB |
+| `make help` | List the targets (default) |
+| `make install` | Build, install dependencies and git hooks, start the stack, migrate |
+| `make up` / `make down` | Start the stack (rebuilding if needed) / stop it, keeping the database |
+| `make reset` | Stop the stack and delete the database volume |
+| `make logs` / `make sh` | Follow the logs / open a shell in the app container |
+| `make composer c="require foo/bar"` | Run Composer |
+| `make migrate` | Apply the database migrations |
+| `make test` | Run the tests against a separate test database |
+| `make qa` / `make fix` | Run the quality checks / fix the coding standard |
+| `make hooks` | Install the git hooks |
+| `make ci-setup` | Build and install dependencies without starting the stack |
+| `make prod-build` | Build the production image (`fizzbuzz-api:local`) |
+| `make prod-migrate` | Build it and migrate the production database |
+| `make prod-smoke` | Start a throwaway production stack, check it, delete it |
+| `make lint-docker` | Lint the Dockerfile with hadolint |
+| `make audit` | `composer audit` (fails on any advisory), then Trivy on the production image (HIGH and CRITICAL with a fix) and on the Dockerfile (HIGH and CRITICAL) |
 
-### Smoke test
+**Quality gate.** [grumphp.yml](grumphp.yml) defines it once, for the pre-commit hook, `make qa` and CI: Composer validation, PHP CS Fixer, PHPStan at level `max` with strict rules, YAML lint, forbidden calls (`dump`, `die` and the like) and, on commit, Conventional Commits.
 
-```bash
-make prod-smoke
-```
+**Tests.** `make test` covers the generator, the parser, each endpoint and error format, the rate limiter, and the statistics repository against PostgreSQL, including processes recording the same new request at once. Code is in `src/Domain` (no framework), `src/Http` and `src/Stats`.
 
-Builds the image, starts the production stack under a throwaway project name on a random host port, then deletes it with its volume. It checks that:
-
-- the application runs as UID 10001;
-- it can query the database;
-- the root filesystem is read-only;
-- the HTTP server answers without a server error;
-- the `cache.app` pool is writable;
-- the user of the image cannot write to the code, even on a writable filesystem.
-
-### Security audit
-
-```bash
-make audit
-```
-
-Builds the image, then runs three checks. All of them run even if one fails, and the target fails if any did:
-
-- `composer audit` on the locked dependencies;
-- a Trivy scan of the production image, failing on HIGH and CRITICAL vulnerabilities that have a fix;
-- a Trivy configuration scan of the Dockerfile, failing on HIGH and CRITICAL findings.
-
-## Continuous integration
-
-GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs make targets only:
+**CI.** [ci.yml](.github/workflows/ci.yml) runs make targets only, on pull requests, pushes to `main`, manual dispatch and weekly (pinned versions also pin their vulnerabilities):
 
 | Job | Targets |
 | --- | --- |
@@ -141,4 +137,51 @@ GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs make targets only:
 | `tests` | `make ci-setup`, `make test` |
 | `docker` | `make lint-docker`, `make prod-smoke`, `make audit` |
 
-The workflow runs on pull requests, on pushes to `main`, on manual dispatch and every Monday at 06:00 UTC. The weekly run exists because pinned versions also pin their vulnerabilities.
+`make prod-smoke` checks the UID, the read-only filesystem, that the code is not writable, the database connection, migrations, the cache pool, the answers of `/health`, `/fizzbuzz` and `/stats`, and that the rate limit returns `429`.
+
+**Stack.** Images are pinned by tag and digest, PHP packages by `composer.lock`.
+
+| Component | Why |
+| --- | --- |
+| Symfony 7.4 LTS | Security fixes until November 2029 |
+| PHP 8.5 | Newest version the pinned PHP CS Fixer supports |
+| FrankenPHP 1.14.3 | Web server and PHP in one process |
+| PostgreSQL 18 | Supported until November 2030 |
+| Doctrine DBAL 4, no ORM | The statistics need two SQL statements |
+| APCu, Symfony RateLimiter | Rate limit state without another service |
+
+## Design decisions
+
+**Strict validation, capped `limit`.** A value is accepted as written or rejected: `03` or `3.0` never become `3`, nor `1e3` `1000`. The cap bounds what one request can cost: at 10000, the worst case (two 32-emoji strings) measured about 25 ms of processing in Symfony, 8 MiB of PHP memory and a 2.5 MiB body. The cost is that clients must send clean values and cannot ask for longer sequences.
+
+**One atomic upsert, no ORM.** A hit is one `INSERT … ON CONFLICT DO UPDATE`, so concurrent requests cannot lose counts and no transaction or lock is needed. A test records one new request from 8 processes at once, and fails against a read-then-write version. The SQL is written for PostgreSQL.
+
+**Hash as primary key.** The key is the SHA-256 of the five typed parameters, so a row is identified by 32 bytes whatever the string length. The parameters are stored beside it. The key means nothing to a human reading the table.
+
+**Statistics written after the response.** In production mode the client gets the whole response before the database is touched, and a failed write cannot change it. The thread stays busy until the write ends, and a failed write is logged, not retried. In debug mode the client waits for the write.
+
+**Only successful `GET /fizzbuzz` requests count.** Rejected queries are not requests that were served. `HEAD`, used by probes and link checkers, would distort the ranking.
+
+**No shared HTTP cache.** A sequence depends only on its parameters and would cache well, but a cached response never reaches the application, so the statistics would be wrong. Every response is `no-store`, and repeated requests are recomputed.
+
+**Health check stays `200` when the database is down.** `/fizzbuzz` does not need the database, so its outage must not take instances out of service. Monitoring has to read the body, or alert on the logged warnings.
+
+**Per-instance, approximate rate limit.** A sliding window per IPv4 address or IPv6 /64, held in APCu shared memory, needs no extra service. It takes no lock: with a limit of 120 and 600 requests sent 8 at a time, up to 128 were accepted (measured in the production stack). Each instance counts on its own, and a restart resets the counts.
+
+**FrankenPHP, one container, classic mode.** No separate web server and process manager to configure and keep in step. Classic mode boots the application for each request, so no state leaks between requests; worker mode would be faster and is not used.
+
+**Explicit migrations.** Instances starting together would race to apply them. A deployment has one more step, and `/stats` answers `500` if it is skipped on an empty database.
+
+## Known limits and next steps
+
+- **The statistics table grows without bound.** Each distinct set of parameters adds a row. Next: a retention rule, or a periodic purge of rare entries.
+- **One hot row.** All hits of a popular request update the same row, which serializes writes at very high rates. Next: batch or shard the counters.
+- **A database outage slows everything.** `/fizzbuzz` responses stay correct, but each successful request then holds its thread while the write fails. Measured with 64 requests, 32 at a time, on one instance: 1 s with the database up, 7 s with it stopped, 14 s when it stops answering (slowest request 8 s, `/health` 4 s against a 5 s probe timeout). More load could get the instance marked unhealthy. Next: stop trying for a few seconds after a failure, or queue the hits.
+- **Hits can be lost.** If the database is unreachable, or the process dies between response and write, the hit is not counted.
+- **No statement timeout.** The connection is bounded, a query on an open connection is not.
+- **The rate limit is local.** A global limit belongs to the gateway. The shared memory (32 MiB) holds about 80,000 clients (measured); when full and nothing has expired, all counts restart from zero.
+- **`/health` is not rate limited**, and it queries the database.
+- **No authentication.** It was not requested.
+- **Image size.** 311 MB uncompressed on linux/amd64: FrankenPHP base 231 MB, a second copy of its binary (made by removing its file capability) 62 MB, extensions and Alpine upgrades 4 MB, application 14 MB.
+- **Memory headroom.** In a load test of the production image with default settings and the rate limit raised (1000 concurrent connections requesting `limit=10000` for 20 seconds), the application container peaked at 228 MiB of its 256 MiB, with no restart and no out-of-memory kill. In the worst case the requests (64 MiB), opcache (128 MiB), APCu (32 MiB) and the server process (about 45 MiB) add up to about 270 MiB, more than the limit (details in `.env`). Raising `FIZZBUZZ_MAX_LIMIT` to 100000 takes a request to 50 MiB and a 25 MiB body.
+- **Longer sequences.** The response is built in memory. If the cap had to reach millions, stream it.

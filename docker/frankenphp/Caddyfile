@@ -2,8 +2,9 @@
 {
 	# Classic mode: no worker is declared, every request boots the application.
 	frankenphp {
-		# PHP threads, hence requests served at the same time. Memory: threads x the largest request, about
-		# 8 x 8 MiB at the default caps of the application, more if FIZZBUZZ_MAX_LIMIT is raised.
+		# PHP threads, hence requests served at the same time. Requests take about 8 x 8 MiB at the default
+		# caps of the application, on top of the shared memory of opcache (up to 128 MiB) and APCu (up to
+		# 32 MiB) and of the server itself. See FRANKENPHP_NUM_THREADS in .env for the whole budget.
 		num_threads {$FRANKENPHP_NUM_THREADS:8}
 	}
 
