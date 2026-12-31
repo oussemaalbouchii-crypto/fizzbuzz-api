@@ -7,8 +7,8 @@ namespace App\Tests\Http;
 use App\Http\ExceptionListener;
 use App\Http\InvalidQueryException;
 use App\Http\ProblemResponder;
+use App\Stats\DatabaseUnavailableException;
 use Doctrine\DBAL\Driver\AbstractException;
-use Doctrine\DBAL\Exception\ConnectionException;
 use Doctrine\DBAL\Exception\DriverException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -30,7 +30,7 @@ final class ExceptionListenerTest extends TestCase
     {
         yield 'unexpected exception' => [new \RuntimeException('boom'), 500, ['error']];
         yield 'engine error' => [new \TypeError('boom'), 500, ['error']];
-        yield 'database unreachable' => [new ConnectionException(self::driverError(), null), 503, ['error']];
+        yield 'database unavailable' => [new DatabaseUnavailableException(5), 503, ['error']];
         yield 'other database error' => [new DriverException(self::driverError(), null), 500, ['error']];
         yield 'HTTP 503' => [new ServiceUnavailableHttpException(), 503, ['error']];
         yield 'HTTP 404' => [new NotFoundHttpException(), 404, []];

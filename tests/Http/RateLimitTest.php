@@ -158,6 +158,17 @@ final class RateLimitTest extends WebTestCase
         $this->client->request('GET', self::FIZZ_BUZZ);
     }
 
+    #[DataProvider('invalidLimits')]
+    public function testAnInvalidLimitBreaksTheLimitedEndpointsOnly(string $limit): void
+    {
+        $_ENV['RATE_LIMIT_PER_MINUTE'] = $limit;
+
+        foreach ([self::FIZZ_BUZZ => 500, '/stats' => 500, '/health' => 200] as $path => $status) {
+            $this->client->request('GET', $path);
+            self::assertResponseStatusCodeSame($status);
+        }
+    }
+
     public function testLetsTheRequestThroughWhenTheStorageFails(): void
     {
         $logger = new class extends AbstractLogger {

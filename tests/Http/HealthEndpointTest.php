@@ -92,6 +92,19 @@ final class HealthEndpointTest extends WebTestCase
         $this->assertHealth($client, '{"status":"degraded","database":"down"}');
     }
 
+    // A bug is not an outage: it must be reported as one, not hidden behind "down".
+    public function testAnErrorThatDoesNotComeFromTheDatabaseIsNotReportedAsAnOutage(): void
+    {
+        $client = self::createClient();
+        $connection = self::createStub(Connection::class);
+        $connection->method('executeQuery')->willThrowException(new \TypeError('bug'));
+        self::getContainer()->set('doctrine.dbal.default_connection', $connection);
+
+        $client->request('GET', '/health');
+
+        self::assertResponseStatusCodeSame(500);
+    }
+
     // A reused connection has no deadline: see config/packages/doctrine.yaml.
     public function testConnectionIsNotPersistent(): void
     {

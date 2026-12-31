@@ -154,7 +154,7 @@ final class StatsEndpointTest extends WebTestCase
         self::assertResponseHeaderSame('Retry-After', '5');
         self::assertTrue($this->client->getResponse()->headers->hasCacheControlDirective('no-store'));
         self::assertSame(
-            ['type' => 'about:blank', 'title' => 'Service Unavailable', 'status' => 503, 'detail' => 'An unexpected error occurred.'],
+            ['type' => 'about:blank', 'title' => 'Service Unavailable', 'status' => 503, 'detail' => 'The statistics are temporarily unavailable.'],
             json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR),
         );
     }

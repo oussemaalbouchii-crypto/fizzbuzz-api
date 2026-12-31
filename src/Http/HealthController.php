@@ -6,6 +6,7 @@ namespace App\Http;
 
 use App\Stats\DatabaseCircuitBreaker;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\DBAL\Exception\ConnectionException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -34,9 +35,9 @@ final readonly class HealthController
 
         try {
             $this->connection->executeQuery('SELECT 1');
-        } catch (\Throwable $exception) {
+        } catch (DbalException $exception) {
             // Without the trace: probes repeat this every few seconds for as long as the outage lasts.
-            $this->logger->warning('The database cannot be reached.', [
+            $this->logger->warning('The database check failed.', [
                 'exception_class' => $exception::class,
                 'error' => $exception->getMessage(),
             ]);

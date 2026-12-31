@@ -81,6 +81,7 @@ final class FizzBuzzEndpointTest extends WebTestCase
         yield 'largest string length' => ['FIZZBUZZ_MAX_STRING_LENGTH'];
         yield 'connection timeout' => ['DATABASE_CONNECT_TIMEOUT'];
         yield 'rate limit' => ['RATE_LIMIT_PER_MINUTE'];
+        yield 'database retry delay' => ['DATABASE_RETRY_AFTER'];
     }
 
     // Compose forwards a variable set to nothing as an empty string.

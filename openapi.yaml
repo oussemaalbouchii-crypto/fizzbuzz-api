@@ -183,7 +183,7 @@ paths:
                 type: about:blank
                 title: Service Unavailable
                 status: 503
-                detail: An unexpected error occurred.
+                detail: The statistics are temporarily unavailable.
 
   /health:
     get:

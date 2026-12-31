@@ -16,17 +16,16 @@ services:
       # Caddy data and config directories, writable by the image user.
       - /config:uid=10001,gid=10001,mode=0700
       - /data:uid=10001,gid=10001,mode=0700
-      # Runtime data of the application (cache.app pool).
-      - /app/var/share:uid=10001,gid=10001,mode=0700
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 256m
-    # The web server needs a thread per request that waits for a PHP thread. Under a limit of 200, the
+    # The load test ran with 256 MiB (peak 228 MiB); raised afterwards for headroom. See .env.
+    mem_limit: 384m
+    # The web server creates more threads as requests queue for a PHP thread. Under a limit of 200, the
     # process died (pthread_create failed) when 1000 or more connections arrived at once. Measured with a
     # limit of 4096: 31 processes and threads at 64 connections, 219 at 1000, 1161 at 3000 (sampled every
-    # 2 s, so real peaks are higher). At 3000, mem_limit is what gives way first.
+    # 2 s, so real peaks are higher). 2048 leaves room above that.
     pids_limit: 2048
     restart: unless-stopped
     environment:
