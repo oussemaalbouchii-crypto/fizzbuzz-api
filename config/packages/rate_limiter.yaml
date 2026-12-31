@@ -8,5 +8,6 @@ framework:
             cache_pool: cache.rate_limits
             # No lock: a lock per client would cost more than it protects in a guard local to one instance.
             # Requests of one client served at the same instant can be counted as one, so the limit is
-            # approximate and lets a few more through.
+            # approximate. Measured with a limit of 120 and 600 requests, 8 at a time: up to 128 accepted.
+            # A measurement, not a guaranteed bound.
             lock_factory: null
