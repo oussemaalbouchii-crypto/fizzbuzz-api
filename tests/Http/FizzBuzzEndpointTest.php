@@ -9,7 +9,9 @@ use App\Http\ExceptionListener;
 use App\Http\FizzBuzzController;
 use App\Http\NoStoreListener;
 use App\Http\ProblemResponder;
+use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 #[CoversClass(FizzBuzzController::class)]
@@ -68,6 +70,43 @@ final class FizzBuzzEndpointTest extends WebTestCase
         $client->request('GET', '/fizzbuzz?int1=3&int2=5&limit=10000&str1=fizz&str2=buzz');
 
         self::assertResponseStatusCodeSame(200);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function limitVariables(): iterable
+    {
+        yield 'largest limit' => ['FIZZBUZZ_MAX_LIMIT'];
+        yield 'largest string length' => ['FIZZBUZZ_MAX_STRING_LENGTH'];
+        yield 'connection timeout' => ['DATABASE_CONNECT_TIMEOUT'];
+        yield 'rate limit' => ['RATE_LIMIT_PER_MINUTE'];
+    }
+
+    // Compose forwards a variable set to nothing as an empty string.
+    #[DataProvider('limitVariables')]
+    public function testAnEmptyVariableMeansItsDefault(string $variable): void
+    {
+        $configured = $_ENV[$variable];
+        $_ENV[$variable] = '';
+
+        try {
+            $client = self::createClient();
+            $client->request('GET', self::NOMINAL);
+
+            self::assertResponseStatusCodeSame(200);
+            // A successful response does not prove that these two were read with a valid value: the
+            // connection is only used after the response, and the test limit differs from the default.
+            if ('DATABASE_CONNECT_TIMEOUT' === $variable) {
+                $options = self::getContainer()->get(Connection::class)->getParams()['driverOptions'] ?? [];
+                self::assertSame(2, $options[\PDO::ATTR_TIMEOUT] ?? null);
+            }
+            if ('RATE_LIMIT_PER_MINUTE' === $variable) {
+                self::assertResponseHeaderSame('RateLimit-Limit', '120');
+            }
+        } finally {
+            $_ENV[$variable] = $configured;
+        }
     }
 
     public function testRejectsInvalidParametersWithAProblem(): void

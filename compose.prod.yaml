@@ -1,5 +1,6 @@
 # Production settings: docker compose -f compose.yaml -f compose.prod.yaml up -d --wait
 # compose.override.yaml is not loaded when the files are listed explicitly.
+# The database migrations do not run at start-up: apply them with "make prod-migrate".
 # Separate project, so that production never reuses the containers or the database volume of
 # development. "-p" still overrides it.
 name: fizzbuzz-api-prod

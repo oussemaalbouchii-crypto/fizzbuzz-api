@@ -17,6 +17,13 @@
         <ini name="error_reporting" value="-1" />
         <server name="APP_ENV" value="test" force="true" />
         <server name="SHELL_VERBOSITY" value="-1" />
+        <!-- Pinned, so that neither the host nor a .env file can change the outcome of the tests. -->
+        <env name="FIZZBUZZ_MAX_LIMIT" value="10000" force="true" />
+        <env name="FIZZBUZZ_MAX_STRING_LENGTH" value="32" force="true" />
+        <env name="DATABASE_CONNECT_TIMEOUT" value="2" force="true" />
+        <env name="TRUSTED_PROXIES" value="127.0.0.1" force="true" />
+        <!-- High enough not to disturb the tests; RateLimitTest sets its own. -->
+        <env name="RATE_LIMIT_PER_MINUTE" value="1000000" force="true" />
     </php>
 
     <testsuites>

@@ -7,6 +7,12 @@
 # Put parameters here that don't need to change on each machine where the app is deployed
 # https://symfony.com/doc/current/best_practices.html#use-parameters-for-application-configuration
 parameters:
+    # Used when the variable is set but empty, which an env file cannot make up for. Keep them equal to
+    # the defaults of .env.
+    app.default_fizzbuzz_max_limit: 10000
+    app.default_fizzbuzz_max_string_length: 32
+    app.default_database_connect_timeout: 2
+    app.default_rate_limit_per_minute: 120
 
 services:
     # default configuration for services in *this* file
@@ -23,5 +29,5 @@ services:
     # please note that last definitions always *replace* previous ones
     App\Http\FizzBuzzRequestParser:
         arguments:
-            $maxLimit: '%env(int:FIZZBUZZ_MAX_LIMIT)%'
-            $maxStringLength: '%env(int:FIZZBUZZ_MAX_STRING_LENGTH)%'
+            $maxLimit: '%env(int:default:app.default_fizzbuzz_max_limit:FIZZBUZZ_MAX_LIMIT)%'
+            $maxStringLength: '%env(int:default:app.default_fizzbuzz_max_string_length:FIZZBUZZ_MAX_STRING_LENGTH)%'

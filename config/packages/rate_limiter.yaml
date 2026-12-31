@@ -1,0 +1,12 @@
+framework:
+    rate_limiter:
+        # Applied by App\Http\RateLimitListener, per client address.
+        api:
+            policy: sliding_window
+            limit: '%env(int:default:app.default_rate_limit_per_minute:RATE_LIMIT_PER_MINUTE)%'
+            interval: '1 minute'
+            cache_pool: cache.rate_limits
+            # No lock: a lock per client would cost more than it protects in a guard local to one instance.
+            # Requests of one client served at the same instant can be counted as one, so the limit is
+            # approximate and lets a few more through.
+            lock_factory: null

@@ -7,7 +7,7 @@ FROM dunglas/frankenphp:1.14.3-php8.5.14-alpine@sha256:8b15993933947cce4fa9dc1f0
 # was built.
 # hadolint ignore=DL3017
 RUN apk upgrade --no-cache \
-    && install-php-extensions pdo_pgsql opcache \
+    && install-php-extensions pdo_pgsql opcache apcu \
     && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 COPY docker/php/app.ini "$PHP_INI_DIR/conf.d/zz-app.ini"
 COPY docker/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
@@ -17,11 +17,10 @@ WORKDIR /app
 ENV APP_ENV=prod
 
 # The only healthcheck definition, inherited by "dev" and "prod" and used by Compose.
-# It calls the Caddy admin endpoint, only reachable from inside the container.
-# It only proves that the web server is up: it will be pointed at a real health endpoint when the
-# application lands.
-HEALTHCHECK --interval=5s --timeout=3s --retries=10 \
-    CMD ["curl", "-fsS", "-o", "/dev/null", "http://localhost:2019/metrics"]
+# It proves that the application boots and answers. An unreachable database does not make it fail: see
+# HealthController. The timeout leaves room for the database connection timeout.
+HEALTHCHECK --interval=5s --timeout=5s --retries=10 \
+    CMD ["curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health"]
 
 FROM composer AS vendor
 

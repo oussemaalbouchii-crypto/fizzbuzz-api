@@ -1,6 +1,12 @@
 # see https://symfony.com/doc/current/reference/configuration/framework.html
 framework:
     secret: '%env(APP_SECRET)%'
+    # The client address, which the rate limiter uses, is read from the headers of these proxies only.
+    # Behind a reverse proxy, TRUSTED_PROXIES must list its address: otherwise the address seen is the
+    # proxy's and all clients share one limit.
+    # https://symfony.com/doc/current/deployment/proxies.html
+    trusted_proxies: '%env(TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-prefix']
 
 when@test:
     framework:
