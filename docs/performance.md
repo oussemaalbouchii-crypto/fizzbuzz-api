@@ -32,7 +32,7 @@ Measurements of the production image on one developer machine. They show where t
 
 Throughput is about the same on every endpoint and size (`limit=10000` at 1000 connections is the exception) because it is bounded by opening and authenticating one PostgreSQL connection per request. A single `/fizzbuzz` answers in about 2.5 ms.
 
-Persistent connections were measured and rejected. `/fizzbuzz` went from 335 to 672 requests per second at 8 connections, and `/health` from 289 to 3788, but a query on a reused connection to a frozen database never times out, and every thread ended up waiting.
+Persistent connections were measured and rejected. In a separate experiment, `/fizzbuzz` went from 335 to 672 requests per second at 8 connections, and `/health` from 289 to 3788, but a query on a reused connection to a frozen database never times out, and every thread ended up waiting.
 
 If throughput matters, the next step is a connection pooler with a query timeout, such as PgBouncer. It should give both (not measured), provided that the application keeps its connections to the pooler or that authenticating to it is cheap.
 
@@ -46,7 +46,7 @@ Requests beyond the 8 threads wait in a queue. Each one holds memory, and the we
 | 1000 | 219 |
 | 3000 | 1161 |
 
-- Under a limit of 200, the process died (`pthread_create` failed) when 1000 or more connections arrived at once. The limit is 2048.
+- Under a limit of 200, the process could die (`pthread_create` failed) when 1000 or more connections arrived at once; at 1000 it did not every time. The limit is 2048.
 - At 1000 connections requesting `/fizzbuzz` at `limit=100`, every connection is served, with a median of 2.9 s.
 - At 3000 the container stayed at its memory limit of 256 MiB, with a median of 5 to 9 s: no restart and no out-of-memory kill in bursts of 10 and 30 seconds. Swap was not restricted, so this does not show that the load fits in 256 MiB of RAM. It was not measured with 384 MiB.
 

@@ -129,7 +129,7 @@ The image runs as UID 10001 on a root-owned, read-only application. Compose adds
 
 **Tests.** `make test` covers the generator, the parser, each endpoint and error format, the rate limiter, the circuit breaker, and the statistics repository against PostgreSQL, including processes recording the same new request at once.
 
-**CI.** [ci.yml](.github/workflows/ci.yml) runs make targets only, on pull requests, pushes to `main`, manual dispatch and weekly (pinned versions also pin their vulnerabilities): `make qa` and `make test`, then `make lint-docker`, `make prod-smoke` and `make audit`.
+**CI.** [ci.yml](.github/workflows/ci.yml) runs make targets only, on pull requests, pushes to `main`, manual dispatch and weekly (pinned versions also pin their vulnerabilities), in three parallel jobs: `make qa`; `make test`; `make lint-docker`, `make prod-smoke` and `make audit`.
 
 `make prod-smoke` checks the UID, the read-only filesystem, that the code is not writable, the database connection, migrations, the answers of `/health`, `/fizzbuzz` and `/stats`, and that the rate limit returns `429`.
 
@@ -141,7 +141,7 @@ A load test of the production image on one developer machine, not a benchmark:
 
 - 317 to 354 requests per second per instance on every endpoint (227 at `limit=10000` with 1000 connections), bounded by opening one PostgreSQL connection per request;
 - median latency 22 ms with 8 connections, 2.9 s with 1000;
-- peak memory 228 MiB, measured with a limit of 256 MiB that was then raised to 384 MiB.
+- peak memory 228 MiB with up to 1000 connections, measured with a limit of 256 MiB that was then raised to 384 MiB.
 
 Full table, method and capacity findings: [docs/performance.md](docs/performance.md).
 
@@ -168,4 +168,4 @@ Full table, method and capacity findings: [docs/performance.md](docs/performance
 - **The connection queue is unbounded.** Requests beyond the 8 threads wait, each holding memory: 1000 concurrent connections are served in seconds, and at 3000 the load test stayed at the memory limit then in force (256 MiB). Next: limit connections per instance in a proxy, or set FrankenPHP `max_wait_time`.
 - **The rate limit is local**, and `/health` is not rate limited. A global limit belongs to the gateway.
 - **No authentication.** It was not requested.
-- **Memory.** The worst case at the default settings is about 270 MiB (details in `.env`); the container is limited to 384 MiB. Raising `FIZZBUZZ_MAX_LIMIT` to 100000 takes a request to 50 MiB and a 25 MiB body.
+- **Memory.** At the default settings, PHP, its shared memory and the web server add up to about 270 MiB at most, not counting queued connections (details in `.env`); the container is limited to 384 MiB. Raising `FIZZBUZZ_MAX_LIMIT` to 100000 takes a request to 50 MiB and a 25 MiB body.
