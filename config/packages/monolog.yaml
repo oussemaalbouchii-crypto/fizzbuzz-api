@@ -16,7 +16,8 @@ when@test:
         handlers:
             main:
                 type: stream
-                path: php://stderr
+                # A file, so that the errors provoked by tests do not end up in the PHPUnit output.
+                path: '%kernel.logs_dir%/%kernel.environment%.log'
                 level: warning
 
 when@prod:
