@@ -27,7 +27,11 @@ final readonly class HealthController
         try {
             $this->connection->executeQuery('SELECT 1');
         } catch (\Throwable $exception) {
-            $this->logger->warning('The database cannot be reached.', ['exception' => $exception]);
+            // Without the trace: probes repeat this every few seconds for as long as the outage lasts.
+            $this->logger->warning('The database cannot be reached.', [
+                'exception_class' => $exception::class,
+                'error' => $exception->getMessage(),
+            ]);
 
             return new JsonResponse(['status' => 'degraded', 'database' => 'down']);
         }

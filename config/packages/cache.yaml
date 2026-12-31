@@ -4,7 +4,16 @@ framework:
         # of the production image.
         app: cache.adapter.filesystem
         pools:
-            # State of the rate limiter, kept apart so that it can be cleared on its own. Under
-            # var/share as well: it is local to the instance.
+            # State of the rate limiter, one entry per client address. In the shared memory of APCu: its
+            # size is bounded (apc.shm_size), expired entries are reclaimed, nothing is written to disk,
+            # and the threads of one instance share it.
             cache.rate_limits:
-                adapter: cache.adapter.filesystem
+                adapter: cache.adapter.apcu
+
+# In memory only, so that no test leaves a count behind for the next one.
+when@test:
+    framework:
+        cache:
+            pools:
+                cache.rate_limits:
+                    adapter: cache.adapter.array

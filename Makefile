@@ -10,7 +10,7 @@ EXEC := $(COMPOSE) exec app
 PROD_IMAGE := fizzbuzz-api:local
 # Separate project name, so that the smoke test never touches the development stack or its volume.
 # HTTP_PORT=0 publishes a random host port, so that it cannot collide with a running stack.
-SMOKE := APP_SECRET=smoke-only-secret POSTGRES_PASSWORD=smoke-only-password HTTP_PORT=0 \
+SMOKE := APP_SECRET=smoke-only-secret POSTGRES_PASSWORD=smoke-only-password HTTP_PORT=0 RATE_LIMIT_PER_MINUTE=10 \
 	$(COMPOSE) -p fizzbuzz-smoke -f compose.yaml -f compose.prod.yaml
 
 # Migrations are an explicit step of a deployment, never run when the web server starts: several
@@ -107,6 +107,8 @@ prod-smoke: prod-build ## Start the production stack, check its hardening, then 
 	expected='{"request":{"int1":3,"int2":5,"limit":15,"str1":"fizz","str2":"buzz"},"hits":1} 200'; \
 	for attempt in 1 2 3 4 5; do stats=$$(get /stats); [ "$$stats" = "$$expected" ] && break; sleep 1; done; \
 	[ "$$stats" = "$$expected" ]; check $$? "stats: $$stats"; \
+	code=$$($(SMOKE) exec -T app sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -sS -o /dev/null -w "%{http_code}\n" http://localhost:8080/stats; done' | tail -n 1); \
+	[ "$$code" = 429 ]; check $$? "rate limit holds across requests (got $$code)"; \
 	$(SMOKE) exec -T app php -r '$(CACHE_WRITE)'; \
 	check $$? "cache.app pool is writable"; \
 	docker run --rm $(PROD_IMAGE) sh -c '[ "$$(id -u)" = 10001 ] && for d in . src vendor var/cache/prod; do [ -d "$$d" ] && ! touch "$$d/x" 2>/dev/null || exit 1; done'; \

@@ -7,7 +7,7 @@ FROM dunglas/frankenphp:1.14.3-php8.5.14-alpine@sha256:8b15993933947cce4fa9dc1f0
 # was built.
 # hadolint ignore=DL3017
 RUN apk upgrade --no-cache \
-    && install-php-extensions pdo_pgsql opcache \
+    && install-php-extensions pdo_pgsql opcache apcu \
     && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 COPY docker/php/app.ini "$PHP_INI_DIR/conf.d/zz-app.ini"
 COPY docker/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
@@ -65,8 +65,7 @@ RUN addgroup -g 10001 app \
 COPY --from=vendor /app /app
 
 # The two variables exist for this command only and are not kept in the image environment.
-# var/share holds the runtime data (cache pools, lock files): it is the only writable directory of the
-# application.
+# var/share holds the runtime data (cache.app pool): it is the only writable directory of the application.
 RUN APP_SECRET=build-only DATABASE_URL="postgresql://build:build@localhost:5432/build?serverVersion=18" \
     php bin/console cache:warmup \
     && mkdir -p var/share \

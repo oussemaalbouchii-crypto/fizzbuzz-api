@@ -7,9 +7,13 @@ namespace App\Tests\Http;
 use App\Http\RateLimitListener;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\AbstractLogger;
+use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Cache\Exception\CacheException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -30,13 +34,19 @@ final class RateLimitTest extends WebTestCase
         $this->configuredLimit = $_ENV['RATE_LIMIT_PER_MINUTE'];
         $_ENV['RATE_LIMIT_PER_MINUTE'] = '2';
         $this->client = self::createClient();
+        // The requests of one test must share the state of the limiter: a single kernel serves them, and
+        // its pool survives the reset of the services between two requests. It goes with the test.
+        $this->client->disableReboot();
+        self::getContainer()->set('cache.rate_limits', new class extends ArrayAdapter {
+            public function reset(): void
+            {
+            }
+        });
         self::getContainer()->get(Connection::class)->executeStatement('TRUNCATE fizzbuzz_request_stats');
-        $this->clearLimiter();
     }
 
     protected function tearDown(): void
     {
-        $this->clearLimiter();
         $_ENV['RATE_LIMIT_PER_MINUTE'] = $this->configuredLimit;
 
         parent::tearDown();
@@ -127,7 +137,28 @@ final class RateLimitTest extends WebTestCase
         }
     }
 
-    public function testLetsTheRequestThroughWhenTheLimiterFails(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidLimits(): iterable
+    {
+        yield 'zero' => ['0'];
+        yield 'negative' => ['-1'];
+        yield 'not a number' => ['abc'];
+    }
+
+    // Letting every request through would do the opposite of what "0" may have been written for.
+    #[DataProvider('invalidLimits')]
+    public function testAnInvalidLimitIsAnErrorAndNotNoLimit(string $limit): void
+    {
+        $_ENV['RATE_LIMIT_PER_MINUTE'] = $limit;
+        $this->client->catchExceptions(false);
+        $this->expectExceptionMessage('RATE_LIMIT_PER_MINUTE');
+
+        $this->client->request('GET', self::FIZZ_BUZZ);
+    }
+
+    public function testLetsTheRequestThroughWhenTheStorageFails(): void
     {
         $logger = new class extends AbstractLogger {
             /** @var list<array{mixed, array<array-key, mixed>}> */
@@ -138,13 +169,9 @@ final class RateLimitTest extends WebTestCase
                 $this->records[] = [$level, $context];
             }
         };
-        $failure = new \RuntimeException('no lock');
+        $failure = new CacheException('APCu is not enabled.');
         $listener = new RateLimitListener(static fn (): RateLimiterFactoryInterface => throw $failure, $logger);
-        $event = new RequestEvent(
-            self::$kernel ?? self::fail('No kernel.'),
-            new Request(attributes: ['_route' => 'fizzbuzz']),
-            HttpKernelInterface::MAIN_REQUEST,
-        );
+        $event = $this->requestEvent();
 
         $listener->onRequest($event);
 
@@ -152,8 +179,48 @@ final class RateLimitTest extends WebTestCase
         self::assertSame([['error', ['exception' => $failure]]], $logger->records);
     }
 
-    private function clearLimiter(): void
+    public function testDoesNotSwallowProgrammingErrors(): void
     {
-        self::getContainer()->get('cache.rate_limits')->clear();
+        $listener = new RateLimitListener(static fn (): RateLimiterFactoryInterface => throw new \TypeError('bug'), new NullLogger());
+
+        $this->expectException(\TypeError::class);
+
+        $listener->onRequest($this->requestEvent());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function clientAddresses(): iterable
+    {
+        yield 'IPv4, whole' => ['203.0.113.7', '203.0.113.7'];
+        yield 'IPv6, its /64' => ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'];
+        yield 'IPv6, same /64' => ['2001:DB8:1:2::ffff', '2001:db8:1:2::/64'];
+        yield 'IPv6, next /64' => ['2001:db8:1:3::1', '2001:db8:1:3::/64'];
+        yield 'IPv4 mapped in IPv6' => ['::ffff:203.0.113.7', '203.0.113.7'];
+        yield 'not an address' => ['unknown', 'unknown'];
+    }
+
+    #[DataProvider('clientAddresses')]
+    public function testDerivesTheKeyFromTheClientAddress(string $address, string $key): void
+    {
+        self::assertSame($key, RateLimitListener::keyOf($address));
+    }
+
+    public function testSharesOneLimitWithinAnIpv6Subnet(): void
+    {
+        foreach (['2001:db8::1' => 200, '2001:db8::2' => 200, '2001:db8::3' => 429, '2001:db8:0:1::1' => 200] as $address => $status) {
+            $this->client->request('GET', '/stats', server: ['REMOTE_ADDR' => $address]);
+            self::assertResponseStatusCodeSame($status);
+        }
+    }
+
+    private function requestEvent(): RequestEvent
+    {
+        return new RequestEvent(
+            self::$kernel ?? self::fail('No kernel.'),
+            new Request(attributes: ['_route' => 'fizzbuzz']),
+            HttpKernelInterface::MAIN_REQUEST,
+        );
     }
 }

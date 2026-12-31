@@ -97,21 +97,24 @@ final class RequestIdTest extends WebTestCase
     public function testIsPresentWhenAnExceptionIsThrownBeforeItIsRead(): void
     {
         $client = self::createClient();
+        $marker = 'early-'.bin2hex(random_bytes(8));
         self::getContainer()->get('event_dispatcher')->addListener(
             KernelEvents::REQUEST,
-            static fn (RequestEvent $event): never => throw new \RuntimeException('early'),
+            static fn (RequestEvent $event): never => throw new \RuntimeException($marker),
             4096,
         );
         $client->request('GET', self::FIZZ_BUZZ);
 
         self::assertResponseStatusCodeSame(500);
-        $this->assertGeneratedId((string) $client->getResponse()->headers->get('X-Request-Id'));
+        $id = (string) $client->getResponse()->headers->get('X-Request-Id');
+        $this->assertGeneratedId($id);
+        // The error is logged before the response exists: its record must carry the same id.
+        self::assertStringContainsString('{"request_id":"'.$id.'"}', $this->loggedLine($marker));
     }
 
     public function testIsAddedToTheLogRecordsOfTheRequest(): void
     {
         $client = self::createClient();
-        $logFile = self::getContainer()->getParameter('kernel.logs_dir').'/test.log';
         $marker = 'marker-'.bin2hex(random_bytes(8));
         self::getContainer()->get('event_dispatcher')->addListener(
             KernelEvents::CONTROLLER,
@@ -122,12 +125,18 @@ final class RequestIdTest extends WebTestCase
 
         $client->request('GET', self::FIZZ_BUZZ, server: ['HTTP_X_REQUEST_ID' => 'logged-'.$marker]);
 
+        self::assertStringContainsString('{"request_id":"logged-'.$marker.'"}', $this->loggedLine('.WARNING: '.$marker));
+    }
+
+    private function loggedLine(string $needle): string
+    {
         $lines = array_values(array_filter(
-            explode("\n", (string) file_get_contents($logFile)),
-            static fn (string $line): bool => str_contains($line, '.WARNING: '.$marker),
+            explode("\n", (string) file_get_contents(self::getContainer()->getParameter('kernel.logs_dir').'/test.log')),
+            static fn (string $line): bool => str_contains($line, $needle),
         ));
         self::assertCount(1, $lines);
-        self::assertStringContainsString('{"request_id":"logged-'.$marker.'"}', $lines[0]);
+
+        return $lines[0];
     }
 
     private function assertGeneratedId(string $id): void

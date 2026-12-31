@@ -9,6 +9,7 @@ use App\Http\ExceptionListener;
 use App\Http\FizzBuzzController;
 use App\Http\NoStoreListener;
 use App\Http\ProblemResponder;
+use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -94,6 +95,15 @@ final class FizzBuzzEndpointTest extends WebTestCase
             $client->request('GET', self::NOMINAL);
 
             self::assertResponseStatusCodeSame(200);
+            // A successful response does not prove that these two were read with a valid value: the
+            // connection is only used after the response, and the test limit differs from the default.
+            if ('DATABASE_CONNECT_TIMEOUT' === $variable) {
+                $options = self::getContainer()->get(Connection::class)->getParams()['driverOptions'] ?? [];
+                self::assertSame(2, $options[\PDO::ATTR_TIMEOUT] ?? null);
+            }
+            if ('RATE_LIMIT_PER_MINUTE' === $variable) {
+                self::assertResponseHeaderSame('RateLimit-Limit', '120');
+            }
         } finally {
             $_ENV[$variable] = $configured;
         }

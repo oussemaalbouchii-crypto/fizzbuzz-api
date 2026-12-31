@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use Psr\Cache\CacheException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
@@ -15,9 +16,11 @@ use Symfony\Component\RateLimiter\RateLimit;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 /**
- * Limits the number of requests of each client address, on the routes of the API only.
+ * Limits the number of requests of each client, on the routes of the API only. A client is an IPv4
+ * address, or the /64 of an IPv6 one, which is what a single subscriber usually gets.
  *
- * A limiter that fails lets the request through: a full or broken directory must not stop the API.
+ * A limiter whose storage fails lets the request through: it must not stop the API. A limiter that is
+ * misconfigured does not: that would silently remove the limit.
  */
 final readonly class RateLimitListener
 {
@@ -48,11 +51,14 @@ final readonly class RateLimitListener
         }
 
         try {
-            $rateLimit = ($this->limiterFactory)()->create($request->getClientIp() ?? 'unknown')->consume();
-        } catch (\Throwable $exception) {
-            $this->logger->error('The rate limiter failed: the request is not limited.', ['exception' => $exception]);
+            $rateLimit = ($this->limiterFactory)()->create(self::keyOf($request->getClientIp() ?? 'unknown'))->consume();
+        } catch (CacheException $exception) {
+            $this->logger->error('The rate limiter storage failed: the request is not limited.', ['exception' => $exception]);
 
             return;
+        } catch (\InvalidArgumentException $exception) {
+            // Thrown for a limit below 1. A value that is not a number fails before, with its own message.
+            throw new \LogicException('RATE_LIMIT_PER_MINUTE must be a positive integer.', previous: $exception);
         }
 
         if (!$rateLimit->isAccepted()) {
@@ -62,6 +68,22 @@ final readonly class RateLimitListener
         }
 
         $request->attributes->set(self::ATTRIBUTE, $rateLimit);
+    }
+
+    public static function keyOf(string $address): string
+    {
+        $binary = false !== filter_var($address, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6) ? (string) inet_pton($address) : '';
+
+        if (16 !== \strlen($binary)) {
+            return $address;
+        }
+
+        // An IPv4 address written as IPv6: by /64, all of them would share one limit.
+        if (str_starts_with($binary, str_repeat("\0", 10)."\xff\xff")) {
+            return (string) inet_ntop(substr($binary, 12));
+        }
+
+        return inet_ntop(substr($binary, 0, 8).str_repeat("\0", 8)).'/64';
     }
 
     #[AsEventListener(event: KernelEvents::RESPONSE)]

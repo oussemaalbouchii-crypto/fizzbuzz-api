@@ -6,6 +6,7 @@ namespace App\Http;
 
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
@@ -32,11 +33,19 @@ final readonly class RequestIdListener
         }
     }
 
+    // A request can fail before "onRequest" ran: the logs of that failure need the id too.
+    #[AsEventListener(event: KernelEvents::EXCEPTION, priority: 1024)]
+    public function onException(ExceptionEvent $event): void
+    {
+        if ($event->isMainRequest()) {
+            $this->processor->requestId = $this->idOf($event->getRequest());
+        }
+    }
+
     #[AsEventListener(event: KernelEvents::RESPONSE)]
     public function onResponse(ResponseEvent $event): void
     {
         if ($event->isMainRequest()) {
-            // Also gives an id to a request that failed before "onRequest" ran.
             $event->getResponse()->headers->set(self::HEADER, $this->idOf($event->getRequest()));
         }
     }
