@@ -27,8 +27,9 @@ final readonly class RecordRequestListener
     {
         $request = $event->getRequest()->attributes->get('fizzbuzz_request');
 
-        // A terminate event is always about the main request.
-        if (!$request instanceof FizzBuzzRequest || 200 !== $event->getResponse()->getStatusCode()) {
+        // A terminate event is always about the main request. HEAD reaches the GET route too, but it is the
+        // method of probes and link checkers, which must not move the statistics.
+        if (!$request instanceof FizzBuzzRequest || !$event->getRequest()->isMethod('GET') || 200 !== $event->getResponse()->getStatusCode()) {
             return;
         }
 

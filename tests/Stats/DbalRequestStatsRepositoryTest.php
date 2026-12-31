@@ -80,6 +80,25 @@ final class DbalRequestStatsRepositoryTest extends KernelTestCase
         }
     }
 
+    public function testPrefersTheLowestHashOnATieOfHitsAndAge(): void
+    {
+        $byHash = [];
+
+        foreach (['a', 'b', 'c', 'd'] as $str1) {
+            $this->repository()->record($this->request(str1: $str1));
+            $byHash[hash('sha256', '[3,5,100,"'.$str1.'","buzz"]')] = $str1;
+        }
+
+        $this->connection()->executeStatement('UPDATE fizzbuzz_request_stats SET first_seen_at = now()');
+        ksort($byHash, \SORT_STRING);
+
+        // Rows are removed from the winner on, so that every place in the order is checked.
+        foreach ($byHash as $str1) {
+            self::assertSame($str1, $this->repository()->findMostFrequent()?->request->str1);
+            $this->connection()->executeStatement('DELETE FROM fizzbuzz_request_stats WHERE str1 = ?', [$str1]);
+        }
+    }
+
     /**
      * @return iterable<string, array{FizzBuzzRequest, FizzBuzzRequest}>
      */

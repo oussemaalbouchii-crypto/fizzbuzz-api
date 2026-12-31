@@ -69,6 +69,14 @@ final class StatsEndpointTest extends WebTestCase
         $this->assertStats('{"request":null,"hits":0}');
     }
 
+    public function testDoesNotCountHeadRequests(): void
+    {
+        $this->client->request('HEAD', self::FIZZ_BUZZ);
+        self::assertResponseStatusCodeSame(200);
+
+        $this->assertStats('{"request":null,"hits":0}');
+    }
+
     public function testIgnoresUnsuccessfulResponses(): void
     {
         $listener = self::getContainer()->get(RecordRequestListener::class);

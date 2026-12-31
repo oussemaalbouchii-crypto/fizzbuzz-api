@@ -18,6 +18,8 @@ grumphp:
         yamllint:
             # Compose files use custom tags such as "!reset".
             parse_custom_tags: true
+            # Configuration files use "!php/const".
+            parse_constant: true
         # Forbidden calls, checked on the syntax tree: works in the hook and in "grumphp run".
         phpparser:
             visitors:

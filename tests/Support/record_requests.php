@@ -46,7 +46,11 @@ $repository = new DbalRequestStatsRepository($connection);
 $connection->executeQuery('SELECT 1');
 
 echo "ready\n";
-fgets(\STDIN);
+
+// The input is closed without a "go" when the parent gives up: nothing must then be written.
+if ("go\n" !== fgets(\STDIN)) {
+    throw new RuntimeException('Not released.');
+}
 
 for ($i = 0; $i < (int) $times; ++$i) {
     $repository->record($request);
