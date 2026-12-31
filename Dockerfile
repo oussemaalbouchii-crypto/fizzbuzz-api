@@ -65,11 +65,8 @@ RUN addgroup -g 10001 app \
 COPY --from=vendor /app /app
 
 # The two variables exist for this command only and are not kept in the image environment.
-# var/share holds the runtime data (cache.app pool): it is the only writable directory of the application.
 RUN APP_SECRET=build-only DATABASE_URL="postgresql://build:build@localhost:5432/build?serverVersion=18" \
-    php bin/console cache:warmup \
-    && mkdir -p var/share \
-    && chown -R app:app var/share
+    php bin/console cache:warmup
 
 USER 10001:10001
 

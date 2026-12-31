@@ -21,6 +21,7 @@
         <env name="FIZZBUZZ_MAX_LIMIT" value="10000" force="true" />
         <env name="FIZZBUZZ_MAX_STRING_LENGTH" value="32" force="true" />
         <env name="DATABASE_CONNECT_TIMEOUT" value="2" force="true" />
+        <env name="DATABASE_RETRY_AFTER" value="5" force="true" />
         <env name="TRUSTED_PROXIES" value="127.0.0.1" force="true" />
         <!-- High enough not to disturb the tests; RateLimitTest sets its own. -->
         <env name="RATE_LIMIT_PER_MINUTE" value="1000000" force="true" />

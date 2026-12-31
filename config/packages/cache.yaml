@@ -1,13 +1,13 @@
 framework:
     cache:
-        # Stated although it is the default: this pool is why var/share is the writable directory
-        # of the production image.
-        app: cache.adapter.filesystem
         pools:
             # State of the rate limiter, one entry per client address. In the shared memory of APCu: its
             # size is bounded (apc.shm_size), expired entries are reclaimed, nothing is written to disk,
             # and the threads of one instance share it.
             cache.rate_limits:
+                adapter: cache.adapter.apcu
+            # State of the database circuit breaker, shared by the threads of one instance.
+            cache.circuit_breaker:
                 adapter: cache.adapter.apcu
 
 # In memory only, so that no test leaves a count behind for the next one.
@@ -16,4 +16,6 @@ when@test:
         cache:
             pools:
                 cache.rate_limits:
+                    adapter: cache.adapter.array
+                cache.circuit_breaker:
                     adapter: cache.adapter.array

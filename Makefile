@@ -21,9 +21,6 @@ HADOLINT_IMAGE := hadolint/hadolint:v2.17.0-alpine@sha256:4bddb3dfc0f5183dfd32dd
 TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 TRIVY := docker run --rm -v trivy-cache:/root/.cache/trivy
 TRIVY_GATE := --severity HIGH,CRITICAL --exit-code 1
-# Saves an item in the cache.app pool: no console command writes to a pool.
-CACHE_WRITE := require "vendor/autoload.php"; (new Symfony\Component\Dotenv\Dotenv())->bootEnv(".env"); $$kernel = new App\Kernel("prod", false); $$kernel->boot(); $$pool = $$kernel->getContainer()->get("cache.app"); exit($$pool->save($$pool->getItem("smoke")->set(1)) ? 0 : 1);
-
 .PHONY: help ci-setup install up down reset logs sh composer migrate test qa fix hooks prod-build prod-migrate prod-smoke lint-docker audit
 
 help: ## List the available targets
@@ -109,8 +106,6 @@ prod-smoke: prod-build ## Start the production stack, check its hardening, then 
 	[ "$$stats" = "$$expected" ]; check $$? "stats: $$stats"; \
 	code=$$($(SMOKE) exec -T app sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -sS -o /dev/null -w "%{http_code}\n" http://localhost:8080/stats; done' | tail -n 1); \
 	[ "$$code" = 429 ]; check $$? "rate limit holds across requests (got $$code)"; \
-	$(SMOKE) exec -T app php -r '$(CACHE_WRITE)'; \
-	check $$? "cache.app pool is writable"; \
 	docker run --rm $(PROD_IMAGE) sh -c '[ "$$(id -u)" = 10001 ] && for d in . src vendor var/cache/prod; do [ -d "$$d" ] && ! touch "$$d/x" 2>/dev/null || exit 1; done'; \
 	check $$? "application code is not writable by its user, even on a writable filesystem"; \
 	exit $$failed
